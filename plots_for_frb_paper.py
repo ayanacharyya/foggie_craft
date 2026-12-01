@@ -372,9 +372,10 @@ def plot_multipanel_foggie(args):
             ax.xaxis.set_major_locator(plt.MaxNLocator(5))
             ax.yaxis.set_major_locator(plt.MaxNLocator(5))
 
-            ax = annotate_axes(ax, '', 'Offset (kpc)', args=args, xloc=0.05, 
+            ax = annotate_axes(ax, '', 'Offset (kpc)', args=args, xloc=0.05, yloc=0.1,
                                #label=rf'$\log$(M/M$_\odot$) = {log_mstar:.2f}' if index2 else rf'$\log$ SFR = {sfr:.2f}',# rf'$\log$(SFR/M$_\odot$ yr$^{-1}$) = {sfr:.2f}', 
-                               hide_xaxis=False, hide_yaxis=index, bbox=True, set_ticks=False, 
+                               label=f'z ={redshift_arr[index]:.2f}' if quant == 'density' else '', label_color='w',
+                               hide_xaxis=False, hide_yaxis=index, bbox=False, set_ticks=False, 
                                p=p, hide_cbar=True)
 
             if index == 0:

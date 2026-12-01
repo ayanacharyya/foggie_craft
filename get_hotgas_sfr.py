@@ -165,11 +165,11 @@ if __name__ == '__main__':
             df = df.sort_values(by='time')
             
             # ---------make SFR vs mass scatter plots-------------
-            ax.scatter(df['sfr'], df['log_hot_gas_mass'], s=30, lw=0.5, c=col_arr[index], edgecolor='k', label=f'Halo {args.halo}')
+            ax.scatter(df['sfr'], df['log_hot_gas_mass'], s=30, lw=0.5, c='cornflowerblue', edgecolor='k')
             if index == len(halos) - 1:
                 ax = annotate_axes(ax, r'SFR [M$_\odot$/yr]', r'$\log$ Gas mass [M$_*$/M$_\odot$] at T > 10$^4$ K', args=args)
                 ax.set_xscale('log')
-                ax.legend(loc='lower right', fontsize = args.fontsize / args.fontfactor)
+                #ax.legend(loc='lower right', fontsize = args.fontsize / args.fontfactor)
 
                 # to cpmpute correlation
                 x = df_existing['sfr'].to_numpy(dtype=float)

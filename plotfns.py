@@ -194,16 +194,16 @@ def pltdm_ind_imf_2d(df, lsm, sfr, inc_range, redshift, outfilename, fig_size, h
                   }
     
     ax1.text(x=0, y=len(impbinegs) - 2, s="Median")
-    #ax1.text(x=0, y=len(impbinegs) - 3, s="z = %.1f"%redshift)
-    #ax1.text(x=0, y=len(impbinegs) - 3.8, s="log ($M_* / M_{\odot}$) = %.2f"%lsm)
-    #ax1.text(x=0, y=len(impbinegs) - 4.6, s="SFR = %.2f $M_{\odot} yr^{-1}$"%sfr)
+    # ax1.text(x=0, y=len(impbinegs) - 3, s="z = %.1f"%redshift)
+    # ax1.text(x=0, y=len(impbinegs) - 3.8, s="log ($M_* / M_{\odot}$) = %.2f"%lsm)
+    # ax1.text(x=0, y=len(impbinegs) - 4.6, s="SFR = %.2f $M_{\odot} yr^{-1}$"%sfr)
     ax1.set_xticks(np.arange(0,len(impbinegs) - 1, 1) - 0.5,impbinegs[:-1])
     ax1.set_yticks(np.arange(0,len(impbinegs) - 1, 1) - 0.5,impbinegs[:-1])
     ax1.set_xlabel(label_dict[bin_col1])
     ax1.set_ylabel(label_dict[bin_col2])
 
     ax2.text(x=0, y=len(impbinegs) - 1-1, s="Scatter")
-    #ax2.text(x=0, y=len(impbinegs) - 1-2, s="%.1f$^{\circ}$ < i < %.1f$^{\circ}$"%(inc_range[0],inc_range[1]))
+    # ax2.text(x=0, y=len(impbinegs) - 1-2, s="%.1f$^{\circ}$ < i < %.1f$^{\circ}$"%(inc_range[0],inc_range[1]))
     ax2.set_xticks(np.arange(0,len(impbinegs) - 1, 1) - 0.5,impbinegs[:-1])
     ax2.set_yticks(np.arange(0,len(impbinegs) - 1, 1) - 0.5,impbinegs[:-1])
     ax2.set_yticklabels([])
@@ -217,6 +217,12 @@ def pltdm_ind_imf_2d(df, lsm, sfr, inc_range, redshift, outfilename, fig_size, h
     ax3.set_yticklabels([])
     ax3.set_xlabel(label_dict[bin_col1])
     '''
+
+    ax3.text(x=0.45, y=0.7, s="%.1f$^{\circ}$ < i < %.1f$^{\circ}$"%(inc_range[0],inc_range[1]), transform=ax3.transAxes, weight='bold')
+    #ax3.text(x=0.45, y=0.7, s="z = %.2f"%redshift, transform=ax3.transAxes)
+    ax3.text(x=0.45, y=0.5, s="log ($M_* / M_{\odot}$) = %.2f"%lsm, transform=ax3.transAxes)
+    ax3.text(x=0.45, y=0.4, s="SFR = %.2f $M_{\odot} yr^{-1}$"%sfr, transform=ax3.transAxes)
+
     ax3.set_ylim(0, 410)
     ax3.set_xscale('log', base=2)
     #ax3.set_yscale('log')

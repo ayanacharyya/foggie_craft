@@ -88,6 +88,7 @@ def plot_sfms(df, args, xcol='log_star_mass', ycol='sfr', colorcol=None):
     Returns axis handle
     '''
     label_dict = {'log_star_mass': r'$\log$ [M$_*$/M$_{\odot}$]', 
+                  'log_gas_mass': r'$\log$ [M$_{\rm gas}$/M$_{\odot}$]', 
                   'sfr': r'SFR [M$_{\odot}$ yr$^{-1}$]', 
                   'log_sfr': r'$\log$ [SFR/M$_{\odot}$ yr$^{-1}$]', 
                   'redshift': 'Redshift'}
@@ -123,12 +124,12 @@ def plot_sfms(df, args, xcol='log_star_mass', ycol='sfr', colorcol=None):
     # ------plotting literature MS-----------
     z = np.mean(args.z_range)
     ax = plot_SFMS_Popesso23(ax, z, color='cornflowerblue')
-
+    '''
     # ------plotting observed FRBs-----------------
     df_obs, args.input_cat = read_obs_catalog(args.input_cat, args)
     df_obs = df_obs[(df_obs['z'].between(args.z_range[0], args.z_range[1], inclusive='left'))]
     q = ax.scatter(df_obs['log_mass'], df_obs['sfr_med'], s=70, lw=0.1, ec='k', marker='*', alpha=0.8, facecolor='goldenrod')
-
+    '''
     # --------saving figure----------
     figname = f'{xcol}_vs_{ycol}_lsm_range_{args.lsm_range[0]}_{args.lsm_range[1]}_lsfr_range_{args.lsfr_range[0]}_{args.lsfr_range[1]}_zrange_{args.z_range[0]}_{args.z_range[1]}.png'
     save_fig(fig, args.plot_dir, figname, args=args, dpi=300)
@@ -147,6 +148,7 @@ if __name__ == '__main__':
         print('\t\tNo snapshot found. Continuing to next loop iteration... ')
 
     # -----------make SFMS plot--------------------
-    ax = plot_sfms(df_snap, args, xcol='log_star_mass', ycol='log_sfr', colorcol='redshift')
+    #ax = plot_sfms(df_snap, args, xcol='log_star_mass', ycol='log_sfr', colorcol='redshift')
+    ax = plot_sfms(df_snap, args, xcol='log_gas_mass', ycol='log_sfr', colorcol='redshift')
 
     print('Completed in %s' % timedelta(seconds=(datetime.now() - start_time).seconds))

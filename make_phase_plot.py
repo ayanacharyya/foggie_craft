@@ -79,9 +79,9 @@ def make_datashader_plot_mpl(df_input, args):
                 )
 
     # ------to make the axes-------------
-    xlabel = f'{label_dict[args.xcol]} [{unit_dict[args.xcol]}]'
-    ylabel = f'{label_dict[args.ycol]} [{unit_dict[args.ycol]}]'
-    word_arr = f'{clabel_prefix} {label_dict[args.col_to_color]} [{unit_dict[args.col_to_color]}]'.split(' ')
+    xlabel = f'{label_dict[args.xcol]} [{plotunit_dict[args.xcol]}]'
+    ylabel = f'{label_dict[args.ycol]} [{plotunit_dict[args.ycol]}]'
+    word_arr = f'{clabel_prefix} {label_dict[args.col_to_color]} [{plotunit_dict[args.col_to_color]}]'.split(' ')
     newline_at = int(np.ceil(len(word_arr) / 2))
     clabel = f'{" ".join(word_arr[:newline_at])}\n{" ".join(word_arr[newline_at:])}'
     if islog_dict[args.xcol]: xlabel = 'Log ' + xlabel
@@ -105,6 +105,7 @@ def make_datashader_plot_mpl(df_input, args):
 # ----------to initialise dicts-----------------------
 field_dict = {'rad': ('gas', 'radius_corrected'), 'metal': ('gas', 'metallicity'), 'vrad': ('gas', 'radial_velocity_corrected'), 'density':('gas', 'density'), 'temp':('gas', 'temperature'), 'edensity':('gas', 'El_number_density')}
 unit_dict = {'rad': 'kpc', 'metal': r'Zsun', 'vrad': 'km/s', 'density':'g/cm**3', 'temp':'K', 'edensity':'cm**-3'}
+plotunit_dict = {'rad': 'kpc', 'metal': r'Z$_\odot$', 'vrad': 'km/s', 'density':r'g cm$^{-3}$', 'temp':'K', 'edensity':r'cm$^{-3}$'}
 label_dict = {'rad': 'Radius (kpc)', 'metal': 'Log Metallicity (Zsun)', 'vrad': 'Radial velocity (km/s)', 'density':'Gas density', 'temp':'Temperature', 'edensity':'Electron number density'}
 bounds_dict = {'metal': (-2, 1), 'vrad': (-400, 400), 'density': (1e-30, 1e-22), 'temp': (1e1, 2e8), 'edensity': (1e-6, 2)}
 colormap_dict = {'vrad': outflow_inflow_discrete_cmap, 'temp': temperature_discrete_cmap, 'density': density_discrete_cmap, 'metal': metal_discrete_cmap, 'edensity': 'terrain'}#edensity_discrete_cmap}

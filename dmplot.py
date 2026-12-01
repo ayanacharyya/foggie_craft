@@ -35,6 +35,8 @@
   run dmplot.py --mode lsmzsfr --lsm 8.5,9.0,9.5,10.0,10.5,11.0,11.5 --lsfr=-3.0,0.0,0.5,1.0,1.5,2.0 --resfile_prefix binby_lsm_lsfr --multi_panel --fontsize 6
 
   run dmplot.py --mode lsmzsfr_inc2d --lsm all --z 0.01,0.7
+  run dmplot.py --mode proj --halo 2878 --output RD0041 --z_range 0.0,0.7 --inc 80,90
+  run dmplot.py --mode proj --halo 2878 --output RD0041 --z_range 0.0,0.7 --inc 0,30
 '''
 
 #	--------------------------	Import modules	---------------------------
