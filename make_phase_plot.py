@@ -88,7 +88,13 @@ def make_datashader_plot_mpl(df_input, args):
     if islog_dict[args.ycol]: ylabel = 'Log ' + ylabel
 
     ax = annotate_axes(ax, xlabel, ylabel, args=args)
+
+    ax.xaxis.set_major_locator(ticker.MaxNLocator(nbins=3, prune='both'))
+    ax.xaxis.set_minor_locator(ticker.AutoMinorLocator(3))
+
+    #ax.yaxis.set_major_locator(ticker.MaxNLocator(nbins=3, prune='both'))
     ax.set_yticks([2, 4, 6, 8])
+    ax.yaxis.set_minor_locator(ticker.AutoMinorLocator(2))
 
     # ------to make the colorbar axis-------------
     cax_xpos, cax_ypos, cax_width, cax_height = 0.58, 0.85, 0.3, 0.035
