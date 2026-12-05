@@ -8,7 +8,8 @@
     Examples :   run compute_host_dm.py --use_sfr --input_cat frbcat0.txt --plot_compare --plot_dist --plot_scaling
                  run compute_host_dm.py --input_cat frbcat0.txt --plot_all
                  run compute_host_dm.py --input_cat fgcat0.txt
-                 run compute_host_dm.py --input_cat frbcat0.txt --z 0.01,0.7 --plot_dist --plot_scaling --clobber
+                 run compute_host_dm.py --input_cat frbcat0_withdms.txt --z 0.01,0.7 --plot_dist --plot_scaling --clobber
+                 run compute_host_dm.py --input_cat frbcat0_withdms.txt --z 0.01,0.7 --plot_scaling
 """
 from craft_header import *
 from craft_utils import *
@@ -186,7 +187,7 @@ def get_fit_r0_d0(obs, args):
     return fit1d_D0, fit1d_r0, fit2d_D0, fit2d_r0
 
 # ------------------------------------------------------------------------------------------------
-def make_latex_table(df, outfilename, args, columns_to_publish=['id', 'lsm', 'sfr_med', 'b_a', 'impf', 'impf_low', 'impf_up', 'redshift', 'dm_16', 'dm_50', 'dm_84']):
+def make_latex_table(df, outfilename, args, columns_to_publish=['id', 'lsm', 'sfr_med', 'b_a', 'impf', 'impf_low', 'impf_up', 'redshift', 'dm_16', 'dm_50', 'dm_84', 'DMhost_Mac', 'DMhost_Mac_err', 'DMhost_Ath', 'DMhost_Ath_err']):
     '''
     Convert the input dataframe into a latex table
     Saves latex table
@@ -197,13 +198,16 @@ def make_latex_table(df, outfilename, args, columns_to_publish=['id', 'lsm', 'sf
                      'sfr_med':r'\makecell{$\log$(SFR /M$_\odot$ yr$^{\rm -1}$)}', 
                      'impf':r'\makecell{Offset\\(kpc)}', 
                      'redshift':r'\makecell{Redshift}', 
-                     'dm':r'\makecell{DM$_{\rm los}$\\($pc\: cm^{-3}$)}',
-                     'dm_fit1d':r'\makecell{DM$_{\rm fit, 1D}$\\($pc\: cm^{-3}$)}',
-                     'dm_fit2d':r'\makecell{DM$_{\rm fit, 2D}$\\($pc\: cm^{-3}$)}',
+                     'dm':r'\makecell{DM$_{\rm los}$\\(pc cm$^{-3}$)}',
+                     'dm_fit1d':r'\makecell{DM$_{\rm fit, 1D}$\\(pc cm$^{-3}$)}',
+                     'dm_fit2d':r'\makecell{DM$_{\rm fit, 2D}$\\(pc cm$^{-3}$)}',
                      'b_a': r'Axial ratio ($b/a$)',
+                     'DMhost_Mac': r'\makecell{DM$_{\rm M26}$\\(pc cm$^{-3}$)}',
+                     'DMhost_Ath': r'\makecell{DM$_{\rm A26}$\\(pc cm$^{-3}$)}', 
                      }
 
-    columns_with_err = ['dm']
+    columns_with_err = ['DMhost_Mac', 'DMhost_Ath']
+    columns_with_up_low = ['dm']
     columns_with_percentiles = ['impf']
     columns_onedec = ['lsm']
     columns_threedec = ['redshift']
@@ -215,6 +219,10 @@ def make_latex_table(df, outfilename, args, columns_to_publish=['id', 'lsm', 'sf
     df_mread = df_latex.copy()   
     
     for col in columns_with_err:
+        df_latex[col] = df_latex.apply(lambda row: rf'{row[col] :.1f} $\pm$ {row[col+"_err"]}' if np.isfinite(row[col]) else '-', axis=1)
+        df_latex.drop(columns=[col + '_err'], inplace=True)
+
+    for col in columns_with_up_low:
         df_latex[col] = df_latex.apply(lambda row: rf'{row[col] :.1f} $^{{+{(row[col+"_up"] - row[col]) :.1f}}}_{{-{(row[col] - row[col+"_low"]) :.1f}}}$' if row[col+"_up"] > 0.1 and not np.isnan(row[col]) else rf'{row[col] :.1f}' if not np.isnan(row[col]) else '-', axis=1)
         df_latex.drop(columns=[col + '_low', col + '_up'], inplace=True)
 
@@ -234,7 +242,7 @@ def make_latex_table(df, outfilename, args, columns_to_publish=['id', 'lsm', 'sf
     for col in columns_with_nans_threedec:
         df_latex[col] = df_latex.apply(lambda row: rf'{row[col] :.3f}' if not np.isnan(row[col]) else '-', axis=1)
 
-    for col in (set(df_latex.columns) - set(np.hstack([columns_with_err, columns_with_percentiles, columns_onedec, columns_threedec, columns_with_nans_onedec, columns_with_nans_threedec, ['id']]))):
+    for col in (set(df_latex.columns) - set(np.hstack([columns_with_err, columns_with_up_low, columns_with_percentiles, columns_onedec, columns_threedec, columns_with_nans_onedec, columns_with_nans_threedec, ['id']]))):
         df_latex[col] = df_latex[col].map('{:.0f}'.format)
 
     df_latex = df_latex.rename(columns=colnames_dict)
@@ -293,7 +301,7 @@ def plot_dm_distribution(df, args):
     return fig
 
 # ------------------------------------------------------------------------------------------------
-def plot_dm_scaling(df, args):
+def plot_dm_scaling_old(df, args):
     '''
     Function to plot scaling relations of DM measured from LoS vs various host properties, from a given dataframe
     Saves the plot
@@ -341,6 +349,121 @@ def plot_dm_scaling(df, args):
                 ax.text(0.9, 0.1, r'$d_{00}=$' + f'{coeff[1] + 10:.2f}' + r'$\pm$' + f'{coeff_err[1]:.2f}', ha='right', va='bottom', transform=ax.transAxes)
             else:
                 ax.text(0.9, 0.1, r'$d_{00}=$' + f'{coeff[1]:.2f}' + r'$\pm$' + f'{coeff_err[1]:.2f}', ha='right', va='bottom', transform=ax.transAxes)
+
+    save_fig(fig, args.fig_dir, f'DM_scaling.pdf', args, dpi=300)
+    
+    return fig
+
+# ------------------------------------------------------------------------------------------------
+def plot_dm_scaling(df, args):
+    '''
+    Function to plot scaling relations of DM measured from LoS vs various host properties, from a given dataframe
+    Saves the plot
+    Returns figure handle
+    '''
+    args.fontsize = 12
+    args.fontfactor = 1.2
+
+    df['inc'] = np.cos(np.radians(df['inc']))
+    xcols = ['lsm', 'impf', 'sfr_to_use', 'inc']
+    label_dict = {'lsm':r'$\log(M_*/M_\odot$)', 'sfr_to_use':r'$\log$ SFR ($M_\odot$/yr)', 'impf':'Impact parameter (kpc)', 'inc':r'$\cos{(i)}$'}
+
+    # --------------setting up figure-----------
+    nrow = 2
+    ncol = 2
+    fig = plt.figure(figsize=(8.2, 8.2))
+    fig.subplots_adjust(left=0.1, bottom=0.06, right=0.98, top=0.98)
+    outer_gs = gridspec.GridSpec(nrow, ncol, figure=fig, hspace=0.22, wspace=0.04)
+
+    first_ax = None
+    first_res = None
+
+    # --------------looping over each panel-----------
+    for index, xcol in enumerate(xcols):
+        row, col = index // ncol, index % ncol
+        inner_gs = gridspec.GridSpecFromSubplotSpec(2, 1, subplot_spec=outer_gs[row, col], height_ratios=[1.5, 1.2], hspace=0.)
+
+        if first_ax is None:
+            ax = fig.add_subplot(inner_gs[0, 0])
+            first_ax = ax
+        else:
+            ax = fig.add_subplot(inner_gs[0, 0], sharey=first_ax)
+
+        if first_res is None:
+            ax_res = fig.add_subplot(inner_gs[1, 0], sharex=ax)
+            first_res = ax_res
+        else:
+            ax_res = fig.add_subplot(inner_gs[1, 0], sharex=ax, sharey=first_res)
+
+        # ------main plotting--------
+        ax.errorbar(df[xcol], df['dm_50'], yerr=[df['dm_50'] - df['dm_16'], df['dm_84'] - df['dm_50']], fmt='o', capsize=2, lw=0.5, markersize=6, markeredgecolor='k', markerfacecolor='cornflowerblue')
+
+        ax.set_ylim(0, 130)
+        ax.set_yticks([50, 100], [50, 100])
+        ax = annotate_axes(ax, '', r'DM$_{\rm host}$ (pc cm$^{-3}$)', args=args, set_ticks=False, hide_xaxis=True, hide_yaxis=col)
+        ax.tick_params(axis='x', which='both', labelbottom=False)
+
+        # --------------residual subplot-----------
+        dm_pred = unp.uarray(df['dm_50'], (df['dm_84'] - df['dm_16'])/2.)
+        if 'DMhost_Ath' in df:
+            res2 = dm_pred - unp.uarray(df['DMhost_Ath'], df['DMhost_Ath_err']) if 'DMhost_Ath_err' in df else dm_pred - df['DMhost_Ath']
+            eb2 = ax_res.errorbar(df[xcol], unp.nominal_values(res2), yerr=unp.std_devs(res2), fmt='o', capsize=1.5, lw=0.3, markersize=5, markeredgecolor='k', markerfacecolor='maroon', ecolor='maroon', label='A26')
+            ax_res.axhline(np.mean(unp.nominal_values(res2)), lw=0.5, ls='--', c='limegreen')
+        if 'DMhost_Mac' in df:
+            res1 = dm_pred - unp.uarray(df['DMhost_Mac'], df['DMhost_Mac_err']) if 'DMhost_Mac_err' in df else dm_pred - df['DMhost_Mac']
+            eb1 = ax_res.errorbar(df[xcol], unp.nominal_values(res1), yerr=unp.std_devs(res1), fmt='o', capsize=1.5, lw=0.3, markersize=5, markeredgecolor='k', markerfacecolor='khaki', ecolor='khaki', label='M26')
+            ax_res.axhline(np.mean(unp.nominal_values(res1)), lw=0.5, ls='--', c='salmon')
+
+            # ------for binning in xaxis----------
+            nbins_res = 4
+            x_arr = np.asarray(df[xcol], dtype=float)
+            r1_nom = unp.nominal_values(res1)
+
+            valid = np.isfinite(x_arr) & np.isfinite(r1_nom)
+            if xcol == 'impf':
+                x_min, x_max = np.nanmin(x_arr[valid]), np.nanmax(x_arr[valid])
+                bin_edges = np.geomspace(x_min, x_max, nbins_res + 1)
+            else:
+                bin_edges = np.linspace(np.nanmin(x_arr[valid]), np.nanmax(x_arr[valid]), nbins_res + 1)
+
+            bin_centers, bin_medians = [], []
+            for b_lo, b_hi in zip(bin_edges[:-1], bin_edges[1:]):
+                in_bin = valid & (x_arr >= b_lo) & (x_arr <= b_hi if b_hi == bin_edges[-1] else x_arr < b_hi)
+                if not np.any(in_bin):
+                    continue
+                bin_centers.append(np.median(x_arr[in_bin]))
+                bin_medians.append(np.median(r1_nom[in_bin]))
+
+            sb = ax_res.scatter(bin_centers, bin_medians, marker='*', s=300, lw=0.1, alpha=0.5, ec='k', color='purple', zorder=25, label='Median bins (M26)')
+
+        ax_res.set_ylim(-500, 250)
+        ax_res.set_yticks([-400, -200, 0, 200], [-400, -200, 0, 200])
+        ax_res.axhline(0, lw=0.5, ls='--', c='gray')
+        ax_res = annotate_axes(ax_res, label_dict[xcol], r'$\Delta$DM', args=args, set_ticks=False, hide_yaxis=col)
+
+        if row == 1 and col == 0:
+            pts_handles = [h for h in (eb1, eb2) if h is not None]
+            if pts_handles:
+                ax_res.legend(handles=pts_handles, labels=[h.get_label() for h in pts_handles], ncol=2, loc='upper right', fontsize=args.fontsize / args.fontfactor)
+        elif row == 1 and col == 1:
+            ax_res.legend(handles=[sb], labels=[sb.get_label()], loc='upper left', fontsize=args.fontsize / args.fontfactor)
+
+        if 'sfr' in xcol: # fit scaling relation
+            df_sub = df[np.isfinite(df['dm_50']) & np.isfinite(df[xcol])]
+            df_sub = df_sub.sort_values(by=xcol)
+            coeff, cov = np.polyfit(df_sub[xcol], np.log10(df_sub['dm_50']), deg=1, cov=True)
+            coeff_err = np.sqrt(np.diag(cov))
+            ax.plot(df_sub[xcol], 10 ** np.poly1d(coeff)(df_sub[xcol]), lw=0.5, ls='solid', c='k')
+            ax.text(0.05, 0.9, rf'$\gamma=${coeff[0]:.2f} $\pm$ {coeff_err[0]:.2f}', ha='left', va='top', transform=ax.transAxes, fontsize=args.fontsize/args.fontfactor)
+            if 'lsm' in xcol: 
+                ax.text(0.05, 0.8, r'$d_{00}=$' + f'{coeff[1] + 10:.2f}' + r'$\pm$' + f'{coeff_err[1]:.2f}', ha='left', va='top', transform=ax.transAxes, fontsize=args.fontsize/args.fontfactor)
+            else:
+                ax.text(0.05, 0.8, r'$d_{00}=$' + f'{coeff[1]:.2f}' + r'$\pm$' + f'{coeff_err[1]:.2f}', ha='left', va='top', transform=ax.transAxes, fontsize=args.fontsize/args.fontfactor)
+
+        if xcol == 'impf':
+            ax.set_xscale('log')
+            ax_res.set_xscale('log')
+            ax_res.set_xticks([1, 3, 10, 30], [1, 3, 10, 30])
 
     save_fig(fig, args.fig_dir, f'DM_scaling.pdf', args, dpi=300)
     

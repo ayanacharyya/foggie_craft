@@ -24,6 +24,7 @@ from matplotlib import colors as mplcolors
 from matplotlib import ticker
 from mpl_toolkits.axes_grid1.inset_locator import inset_axes
 from matplotlib.patches import Arc, Rectangle, ConnectionPatch
+from matplotlib import gridspec
 import mplcyberpunk
 
 from pathlib import Path
