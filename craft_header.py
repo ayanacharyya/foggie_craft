@@ -44,6 +44,7 @@ from scipy.ndimage import gaussian_filter
 from scipy.stats import binned_statistic
 from scipy.stats import binned_statistic_2d
 from scipy.stats import median_abs_deviation
+from scipy.stats import linregress
 
 from astropy.io import ascii, fits
 from astropy.table import Table
