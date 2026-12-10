@@ -12,8 +12,8 @@
                  run get_sfr_accretion.py --system ayan_local --do_all_halos
 """
 from foggie_header import *
-from craft_utils import annotate_axes, save_fig
 from mpi4py import MPI
+import ctypes
 import gc
 import socket
 
@@ -22,10 +22,27 @@ HOSTNAME = socket.gethostname()
 SFR_CACHE = {}
 MASS_CACHE = {}
 
-# Override print_mpi locally to avoid subprocess fork() memory overhead on Pleiades
+try:
+    LIBC = ctypes.CDLL('libc.so.6')
+except Exception:
+    LIBC = None
+
+# -----------------------------------------------------------------------------
 def print_mpi(string, args):
+    '''
+    Override print_mpi locally to avoid subprocess fork() memory overhead on Pleiades
+    '''
     comm = MPI.COMM_WORLD
     myprint_orig(f'[{comm.rank}] {{{HOSTNAME}}} {string}\n', args)
+
+# -----------------------------------------------------------------------------
+def release_memory():
+    gc.collect()
+    if LIBC is not None:
+        try:
+            LIBC.malloc_trim(0)
+        except Exception:
+            pass
 
 # -----------------------------------------------------------------------------
 def get_sfr_df(args):
@@ -52,6 +69,9 @@ def get_sfr_df(args):
 def _load_mass_hdf5(mass_filename, args):
     if mass_filename in MASS_CACHE:
         return MASS_CACHE[mass_filename]
+    if len(MASS_CACHE) >= 2: # cap cache at 2 files per rank to keep RSS small
+        MASS_CACHE.clear()
+        release_memory()
     if os.path.exists(mass_filename):
         print_mpi(f'Reading in {mass_filename}', args)
         MASS_CACHE[mass_filename] = pd.read_hdf(mass_filename, key='all_data')
@@ -116,7 +136,7 @@ def get_masses_and_re(args, get_re_using='gas_HI_mass'):
     return mhalo, mgas, mstar, half_mass_radius
 
 # -----------------------------------------------------------------------------
-def get_accretion_rates(refine_box, disk_rad_kpc, args, shell_width_kpc=1.0, delta_t_myr=5.3, exclude_ism=False, rho_cut=None):
+def get_accretion_rates(region, disk_rad_kpc, args, shell_width_kpc=1.0, delta_t_myr=5.3, exclude_ism=False, rho_cut=None):
     '''
     Computes the accretion rate of gas onto the disk (defined by spherical radius disk_rad_kpc)
     method='shell_flux'  : instantaneous radial mass flux across [disk_rad_kpc, disk_rad_kpc + shell_width_kpc]
@@ -124,14 +144,15 @@ def get_accretion_rates(refine_box, disk_rad_kpc, args, shell_width_kpc=1.0, del
     exclude_ism          : if True, excludes dense ISM clumps (density > rho_cut) from the infalling CGM gas
     Returns accretion rates for two different methods (in Msun/yr)
     '''
-    rad = refine_box['gas', 'radius_corrected'].in_units('kpc').ndarray_view()
-    vrad = refine_box['gas', 'radial_velocity'].in_units('kpc/yr').ndarray_view() # already relative to halo bulk_velocity
-    mass = refine_box['gas', 'cell_mass'].in_units('Msun').ndarray_view()
+    rad = region['gas', 'radius_corrected'].in_units('kpc').ndarray_view()
+    vrad = region['gas', 'radial_velocity'].in_units('kpc/yr').ndarray_view() # already relative to halo bulk_velocity
+    mass = region['gas', 'cell_mass'].in_units('Msun').ndarray_view()
 
     inflow_mask = (rad > disk_rad_kpc) & (vrad < 0)
     if exclude_ism and rho_cut is not None:
-        rho = refine_box['gas', 'density'].in_units('g/cm**3').ndarray_view()
+        rho = region['gas', 'density'].in_units('g/cm**3').ndarray_view()
         inflow_mask = inflow_mask & (rho <= rho_cut)
+        del rho
 
     # ----method == 'shell_flux'-----
     shell_mask = inflow_mask & (rad <= disk_rad_kpc + shell_width_kpc)
@@ -150,22 +171,23 @@ def get_accretion_rates(refine_box, disk_rad_kpc, args, shell_width_kpc=1.0, del
     return acc_rate_shell, acc_rate_ballistic
 
 # -----------------------------------------------------------------------------
-def get_radius_mass(refine_box, args, rho_cut=None, shell_width_kpc=1.0):
+def get_radius_mass(region, args, rho_cut=None, shell_width_kpc=1.0):
     '''
     Computes the extent of stellar disk (within ISM gas density cut rho_cut), by using a threshold of successive fractional increase in stellar mass in radial shells
     Returns disk radius (in kpc) and the cumulative stellar mass up to that shell (in log Msun)
     '''
     # ------------getting the density cut-----------------
     if rho_cut is not None:
-        box = refine_box.cut_region(['obj["gas", "density"] > %.1E' % rho_cut])
+        box = region.cut_region(['obj["gas", "density"] > %.1E' % rho_cut])
         print_mpi(f'Imposing a density criteria to get ISM above density {rho_cut:.1E} g/cm^3', args)
     else:
-        box = refine_box
+        box = region
 
     star_rad = box['stars', 'radius_corrected'].in_units('kpc').ndarray_view()
     star_mass = box['stars', 'particle_mass'].in_units('Msun').ndarray_view()
 
     if rho_cut is not None:
+        box.clear_data()
         del box
 
     if len(star_rad) == 0:
@@ -217,35 +239,27 @@ if __name__ == '__main__':
         list_of_sims = list(itertools.product(halos, args.output_arr))
     total_snaps = len(list_of_sims)
 
-    # --------domain decomposition; for mpi parallelisation-------------
+    # --------domain decomposition; strided for load & memory balance across ranks-------------
     comm = MPI.COMM_WORLD
     ncores = comm.size
     rank = comm.rank
     print_master('Total number of MPI ranks = ' + str(ncores) + '. Starting at: {:%Y-%m-%d %H:%M:%S}'.format(datetime.now()), args)
     comm.Barrier() # wait till all cores reached here and then resume
 
-    split_at_cpu = total_snaps - ncores * int(total_snaps/ncores)
-    nper_cpu1 = int(total_snaps / ncores)
-    nper_cpu2 = nper_cpu1 + 1
-    if rank < split_at_cpu:
-        core_start = rank * nper_cpu2
-        core_end = (rank+1) * nper_cpu2 - 1
-    else:
-        core_start = split_at_cpu * nper_cpu2 + (rank - split_at_cpu) * nper_cpu1
-        core_end = split_at_cpu * nper_cpu2 + (rank - split_at_cpu + 1) * nper_cpu1 - 1
+    my_sims = list_of_sims[rank::ncores]
+    my_sims = my_sims[args.start_index:]
 
     # -------------loop over snapshots-----------------
     rank_dfname = output_dfname.replace('.csv', f'_rank{rank}.csv') if ncores > 1 else output_dfname
     if os.path.exists(rank_dfname): os.remove(rank_dfname)
 
-    print_mpi('Operating on snapshots ' + str(core_start + 1) + ' to ' + str(core_end + 1) + ', i.e., ' + str(core_end - core_start + 1) + ' out of ' + str(total_snaps) + ' snapshots', args)
+    print_mpi(f'Operating on {len(my_sims)} out of {total_snaps} snapshots', args)
 
-    for index in range(core_start + args.start_index, core_end + 1):
+    for idx, this_sim in enumerate(my_sims):
         start_time_this_snapshot = datetime.now()
-        this_sim = list_of_sims[index]
         args.halo = this_sim[0]
         args.output = this_sim[1]
-        print_mpi('Doing snapshot ' + this_sim[1] + ' of halo ' + this_sim[0] + ' which is ' + str(index + 1 - core_start) + ' out of the total ' + str(core_end - core_start + 1) + ' snapshots...', args)
+        print_mpi(f'Doing snapshot {this_sim[1]} of halo {this_sim[0]} ({idx + 1}/{len(my_sims)})...', args)
 
         sfr_df = get_sfr_df(args) # reading SFR df
 
@@ -256,20 +270,32 @@ if __name__ == '__main__':
             
             ds = None
             refine_box = None
+            sp = None
             try:
                 # ---------------reading in the snapshot-----------------
                 halos_df_name = args.code_path + f'halo_infos/00{args.halo}/{args.run}/halo_cen_smoothed'
                 ds, refine_box = load_sim(args, region='refine_box', do_filter_particles=True, disk_relative=False, halo_c_v_name=halos_df_name)
                 
-                args.current_time = refine_box.ds.current_time.in_units('Gyr').tolist()
+                args.current_time = ds.current_time.in_units('Gyr').tolist()
                 rho_cut = get_density_cut(args.current_time) # based on Cassi's CGM-ISM density cut-off
 
+                # Restrict yt queries to a 60 kpc central sphere (10-30x less RAM than full refine_box)
+                sphere_rad_kpc = 60.0
+                center = getattr(ds, 'halo_center_kpc', refine_box.center)
+                sp = ds.sphere(center, (sphere_rad_kpc, 'kpc'))
+                sp.set_field_parameter('bulk_velocity', refine_box.get_field_parameter('bulk_velocity'))
+
                 # ------determining extent for computing mass and accretion rate--------
-                args.diskrad, log_mstar_from_snap = get_radius_mass(refine_box, args, rho_cut=rho_cut, shell_width_kpc=1.)
+                args.diskrad, log_mstar_from_snap = get_radius_mass(sp, args, rho_cut=rho_cut, shell_width_kpc=1.)
                 if np.isnan(log_mstar_from_snap):
                     raise ValueError('Failed to compute disk radius and stellar mass')
 
-                acc_rate_shell, acc_rate_ballistic = get_accretion_rates(refine_box, args.diskrad, args, shell_width_kpc=1., exclude_ism=False, rho_cut=rho_cut)
+                # Fallback to full refine_box only if disk radius approaches the 60 kpc sphere boundary
+                target_region = refine_box if args.diskrad >= (sphere_rad_kpc - 5.0) else sp
+                if target_region is refine_box:
+                    args.diskrad, log_mstar_from_snap = get_radius_mass(refine_box, args, rho_cut=rho_cut, shell_width_kpc=1.)
+
+                acc_rate_shell, acc_rate_ballistic = get_accretion_rates(target_region, args.diskrad, args, shell_width_kpc=1., exclude_ism=False, rho_cut=rho_cut)
 
                 # ------determining stellar mass--------                
                 _, mgas, mstar, half_mass_radius = get_masses_and_re(args, get_re_using='gas_HI_mass')
@@ -284,15 +310,29 @@ if __name__ == '__main__':
                 continue
 
             finally:
+                if sp is not None:
+                    try:
+                        sp.clear_data()
+                    except Exception:
+                        pass
+                    del sp
                 if refine_box is not None:
+                    try:
+                        refine_box.clear_data()
+                    except Exception:
+                        pass
                     del refine_box
                 if ds is not None:
+                    try:
+                        ds.index.clear_all_data()
+                    except Exception:
+                        pass
                     try:
                         ds.close()
                     except Exception:
                         pass
                     del ds
-                gc.collect()
+                release_memory()
             
         else:
             print_mpi(f'Snapshot {args.halo}:{args.output} is not in sfr_df, therefore skipping, and not adding to dataframe', args)
