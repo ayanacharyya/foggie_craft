@@ -15,68 +15,88 @@ from foggie_header import *
 from craft_utils import annotate_axes, save_fig
 from mpi4py import MPI
 import gc
+import socket
 
 start_time = datetime.now()
+HOSTNAME = socket.gethostname()
+SFR_CACHE = {}
+MASS_CACHE = {}
+
+# Override print_mpi locally to avoid subprocess fork() memory overhead on Pleiades
+def print_mpi(string, args):
+    comm = MPI.COMM_WORLD
+    myprint_orig(f'[{comm.rank}] {{{HOSTNAME}}} {string}\n', args)
 
 # -----------------------------------------------------------------------------
 def get_sfr_df(args):
     '''
-    Reads in the dataframe that contains SFR of each snapshot of a given halo
+    Reads in the dataframe that contains SFR of each snapshot of a given halo (cached per halo)
     Returns pandas dataframe
     '''
+    cache_key = (args.halo, args.run)
+    if cache_key in SFR_CACHE:
+        return SFR_CACHE[cache_key]
+
     sfr_filename = args.code_path + 'halo_infos/00' + args.halo + '/' + args.run + '/sfr'
     if os.path.exists(sfr_filename):
-        print_master(f'Reading SFR history from {sfr_filename}', args)
+        print_mpi(f'Reading SFR history from {sfr_filename}', args)
         sfr_df = pd.read_table(sfr_filename, names=('output', 'redshift', 'sfr'), comment='#', sep=r'\s+')
     else:
-        print_master(f'Did not find {sfr_filename}, therefore will not include SFR', args)
+        print_mpi(f'Did not find {sfr_filename}, therefore will not include SFR', args)
         sfr_df = pd.DataFrame()
 
+    SFR_CACHE[cache_key] = sfr_df
     return sfr_df
+
+# -----------------------------------------------------------------------------
+def _load_mass_hdf5(mass_filename, args):
+    if mass_filename in MASS_CACHE:
+        return MASS_CACHE[mass_filename]
+    if os.path.exists(mass_filename):
+        print_mpi(f'Reading in {mass_filename}', args)
+        MASS_CACHE[mass_filename] = pd.read_hdf(mass_filename, key='all_data')
+    else:
+        print_mpi(f'File not found: {mass_filename}', args)
+        MASS_CACHE[mass_filename] = None
+    return MASS_CACHE[mass_filename]
 
 # -----------------------------------------------------------------------------
 def get_mass_profile(args):
     '''
-    Function to get the mass profile for a stars and gas, for a given output
+    Function to get the mass profile for stars and gas, for a given output
     '''
-    mass_filename = args.code_path + 'halo_infos/00' + args.halo + '/' + args.run + '/masses_z-less-2.hdf5'
+    base_filename = args.code_path + 'halo_infos/00' + args.halo + '/' + args.run + '/masses_z-less-2.hdf5'
+    alldata = _load_mass_hdf5(base_filename, args)
 
-    if os.path.exists(mass_filename):
-        print_mpi(f'Reading in {mass_filename}', args)
-        alldata = pd.read_hdf(mass_filename, key='all_data')
-        thisdata = alldata[alldata['snapshot'] == args.output]
+    thisdata = alldata[alldata['snapshot'] == args.output] if alldata is not None else pd.DataFrame()
 
-        if len(thisdata) == 0: # snapshot not found in masses less than z=2 file, so try greater than z=2 file
-            mass_filename = mass_filename.replace('less', 'gtr')
-            print_mpi(f'Could not find snapshot in previous file, now reading in {mass_filename}', args)
-            alldata = pd.read_hdf(mass_filename, key='all_data')
-            thisdata = alldata[alldata['snapshot'] == args.output]
+    if len(thisdata) == 0: # snapshot not found in masses less than z=2 file, so try greater than z=2 file
+        gtr_filename = base_filename.replace('less', 'gtr')
+        alldata_gtr = _load_mass_hdf5(gtr_filename, args)
+        if alldata_gtr is not None:
+            thisdata = alldata_gtr[alldata_gtr['snapshot'] == args.output]
 
-            if len(thisdata) == 0: # snapshot still not found in file
-                print_mpi('Snapshot not found in either file. Returning bogus mass', args)
-                return np.nan
-
-        mass_profile = thisdata[thisdata['radius'] <= args.diskrad]
-        if len(mass_profile) == 0: # the smallest shell available in the mass profile is larger than the necessary radius within which we need the stellar mass
-            print_mpi('Smallest shell avialable in mass profile is too large compared to args.diskrad. Returning nearest shell', args)
-            return thisdata.head(1)
-    else:
-        print_mpi(f'File not found: {mass_filename}', args)
+    if len(thisdata) == 0:
+        print_mpi('Snapshot not found in mass profile files. Returning bogus mass', args)
         return np.nan
+
+    mass_profile = thisdata[thisdata['radius'] <= args.diskrad]
+    if len(mass_profile) == 0: # the smallest shell available in the mass profile is larger than the necessary radius within which we need the stellar mass
+        print_mpi('Smallest shell available in mass profile is too large compared to args.diskrad. Returning nearest shell', args)
+        return thisdata.head(1)
 
     return mass_profile
 
 # -----------------------------------------------------------------------------
 def get_masses_and_re(args, get_re_using='gas_HI_mass'):
     '''
-    Function to determine the stellar, gas, and halo (total) mass, for a given snapshot, which is defined as the mass contained within args.diskrad, which can either be a fixed absolute size in kpc OR = args.upto_re*Re
-    Also determines the effective radius of stellar disk, based on the stellar mass profile
-    Returns halo mass, gas mass, stellar mass, and stellar half-light radius
+    Function to determine the stellar, gas, and halo (total) mass, for a given snapshot, which is defined as the mass contained within args.diskrad
+    Also determines the effective radius of stellar disk, based on the mass profile
+    Returns halo mass, gas mass, stellar mass, and half-mass radius
     '''
-
     mass_profile = get_mass_profile(args)
 
-    if type(mass_profile) == pd.DataFrame:    
+    if isinstance(mass_profile, pd.DataFrame):
         mass_profile = mass_profile.sort_values('radius')
 
         mhalo = mass_profile['total_mass'].iloc[-1] # radius is in kpc, mass in Msun
@@ -84,11 +104,11 @@ def get_masses_and_re(args, get_re_using='gas_HI_mass'):
         mstar = mass_profile['stars_mass'].iloc[-1] # radius is in kpc, mass in Msun
 
         total_mass = mass_profile[get_re_using].iloc[-1]
-        mask = mass_profile[get_re_using] <= total_mass/2
+        mask = mass_profile[get_re_using] <= total_mass / 2
         if len(mass_profile[mask]) > 0:
             half_mass_radius = mass_profile[mask]['radius'].iloc[-1]
         else:
-            print_mpi('Smallest shell avialable in mass profile is larger than half-mass. So returning the smallest shell as half-mass radius', args)
+            print_mpi('Smallest shell available in mass profile is larger than half-mass. So returning the smallest shell as half-mass radius', args)
             half_mass_radius = mass_profile['radius'].iloc[0]
     else:
         mhalo, mgas, mstar, half_mass_radius = np.nan, np.nan, np.nan, np.nan
@@ -116,53 +136,55 @@ def get_accretion_rates(refine_box, disk_rad_kpc, args, shell_width_kpc=1.0, del
     # ----method == 'shell_flux'-----
     shell_mask = inflow_mask & (rad <= disk_rad_kpc + shell_width_kpc)
     acc_rate_shell = np.sum(mass[shell_mask] * np.abs(vrad[shell_mask])) / shell_width_kpc
-    
+
     # -----method == 'ballistic_dt'--------
     dt_yr = delta_t_myr * 1e6
     travel_dist_kpc = np.abs(vrad) * dt_yr
     ballistic_mask = inflow_mask & ((rad - disk_rad_kpc) <= travel_dist_kpc)
     acc_rate_ballistic = np.sum(mass[ballistic_mask]) / dt_yr
 
+    del rad, vrad, mass, inflow_mask, shell_mask, travel_dist_kpc, ballistic_mask
+
     print_mpi(f'Obtained accretion rates = {acc_rate_shell:.2f} Msun/yr from the shell method and {acc_rate_ballistic:.2f} Msun/yr from the ballistic method, for snap {args.halo}:{args.output}', args)
 
     return acc_rate_shell, acc_rate_ballistic
 
 # -----------------------------------------------------------------------------
-def get_radius_mass(box, args, rho_cut=None, shell_width_kpc=1.0):
+def get_radius_mass(refine_box, args, rho_cut=None, shell_width_kpc=1.0):
     '''
-    Computes the extent of stellar disk, by using a threshold of successive fractional increase in stellar mass in radial shells
-    And the accretion rate of gas onto the disk
-    Returns disk radius (in kpc), the cumulative stellar mass up to that shell (in log Msun), and accretion rate (in Msun/yr)
+    Computes the extent of stellar disk (within ISM gas density cut rho_cut), by using a threshold of successive fractional increase in stellar mass in radial shells
+    Returns disk radius (in kpc) and the cumulative stellar mass up to that shell (in log Msun)
     '''
-    field_dict = {'radius':('stars', 'radius_corrected'), 'mass':('stars', 'particle_mass')}
-    unit_dict = {'radius':'kpc', 'mass':'Msun', 'stars_mass':'Msun', 'ystars_mass':'Msun', 'ystars_age':'Gyr'}
-
     # ------------getting the density cut-----------------
     if rho_cut is not None:
-        box = box.cut_region(['obj["gas", "density"] > %.1E' % rho_cut])
-        print('Imposing a density criteria to get ISM above density', rho_cut, 'g/cm^3')
+        box = refine_box.cut_region(['obj["gas", "density"] > %.1E' % rho_cut])
+        print_mpi(f'Imposing a density criteria to get ISM above density {rho_cut:.1E} g/cm^3', args)
+    else:
+        box = refine_box
 
-    # ------------making mass profile-----------------
-    df = pd.DataFrame()
-    fields = ['radius', 'mass'] # only the relevant properties
-    for index, field in enumerate(fields):
-        print(f'Doing property ({index + 1}/{len(fields)}) {field}..')
-        df[field] = box[field_dict[field]].in_units(unit_dict[field]).ndarray_view()
-    
-    df = df.sort_values(by='radius').reset_index(drop=True)
+    star_rad = box['stars', 'radius_corrected'].in_units('kpc').ndarray_view()
+    star_mass = box['stars', 'particle_mass'].in_units('Msun').ndarray_view()
+
+    if rho_cut is not None:
+        del box
+
+    if len(star_rad) == 0:
+        return np.nan, np.nan
 
     # ----------binning mass profile--------------
     mass_increase_frac_thresh = 0.001 # fractional increase in stellar mass between successive radial shells, below which we will stop computing mass
 
-    rad_bin_edges = np.arange(0, df['radius'].max() + shell_width_kpc, shell_width_kpc)
-    mass_sums, edges, _ = binned_statistic(df['radius'], df['mass'], statistic='sum', bins=rad_bin_edges)
+    rad_bin_edges = np.arange(0, star_rad.max() + shell_width_kpc, shell_width_kpc)
+    mass_sums, edges, _ = binned_statistic(star_rad, star_mass, statistic='sum', bins=rad_bin_edges)
     mass_cum_sums = np.cumsum(mass_sums)
-    mass_increase_frac = np.hstack([np.diff(mass_cum_sums), np.nan]) / mass_cum_sums
+    mass_increase_frac = np.hstack([np.diff(mass_cum_sums), np.nan]) / np.maximum(mass_cum_sums, 1e-10)
 
     valid_indices = np.where(mass_increase_frac <= mass_increase_frac_thresh)[0]
     index = valid_indices[0] if len(valid_indices) > 0 else len(mass_cum_sums) - 1
     disk_rad_kpc = edges[index + 1] # outer radius enclosing mass_cum_sums[index] (ensures >= 1 kpc)
-    log_stellar_mass = np.log10(mass_cum_sums[index])
+    log_stellar_mass = np.log10(mass_cum_sums[index]) if mass_cum_sums[index] > 0 else np.nan
+
+    del star_rad, star_mass
 
     print_mpi(f'Obtained log stellar mass = {log_stellar_mass:.2f} within radius {disk_rad_kpc:.1f} kpc, for snap {args.halo}:{args.output}', args)
 
@@ -228,26 +250,26 @@ if __name__ == '__main__':
         sfr_df = get_sfr_df(args) # reading SFR df
 
         # -----------determining SFR and redshift--------------------
-        if args.output in sfr_df['output'].values:
+        if len(sfr_df) > 0 and args.output in sfr_df['output'].values:
             sfr = sfr_df[sfr_df['output'] == args.output]['sfr'].values[0]
             args.current_redshift = sfr_df[sfr_df['output'] == args.output]['redshift'].values[0]
             
+            ds = None
+            refine_box = None
             try:
                 # ---------------reading in the snapshot-----------------
                 halos_df_name = args.code_path + f'halo_infos/00{args.halo}/{args.run}/halo_cen_smoothed'
-                try:
-                    ds, refine_box = load_sim(args, region='refine_box', do_filter_particles=True, disk_relative=False, halo_c_v_name=halos_df_name)
-                except Exception as e:
-                    print_mpi(f'Skipping {args.output} because {e}', args)
+                ds, refine_box = load_sim(args, region='refine_box', do_filter_particles=True, disk_relative=False, halo_c_v_name=halos_df_name)
                 
                 args.current_time = refine_box.ds.current_time.in_units('Gyr').tolist()
-                rho_cut = get_density_cut(args.current_time)  # based on Cassi's CGM-ISM density cut-off
+                rho_cut = get_density_cut(args.current_time) # based on Cassi's CGM-ISM density cut-off
 
                 # ------determining extent for computing mass and accretion rate--------
                 args.diskrad, log_mstar_from_snap = get_radius_mass(refine_box, args, rho_cut=rho_cut, shell_width_kpc=1.)
-                acc_rate_shell, acc_rate_ballistic = get_accretion_rates(refine_box, args.diskrad, args, shell_width_kpc=1., exclude_ism=False, rho_cut=rho_cut)
                 if np.isnan(log_mstar_from_snap):
                     raise ValueError('Failed to compute disk radius and stellar mass')
+
+                acc_rate_shell, acc_rate_ballistic = get_accretion_rates(refine_box, args.diskrad, args, shell_width_kpc=1., exclude_ism=False, rho_cut=rho_cut)
 
                 # ------determining stellar mass--------                
                 _, mgas, mstar, half_mass_radius = get_masses_and_re(args, get_re_using='gas_HI_mass')
@@ -256,14 +278,21 @@ if __name__ == '__main__':
 
                 # ------appending to dataframe----------
                 df_row = pd.DataFrame([[args.halo, args.output, args.current_redshift, sfr, args.diskrad, log_mstar_from_snap, log_mstar_from_profile, log_mgas_from_profile, half_mass_radius, acc_rate_shell, acc_rate_ballistic]], columns=columns)
-                
-                if 'ds' in locals(): del ds
-                del refine_box
-                gc.collect()
 
             except Exception as e:
                 print_mpi(f'Snapshot {args.halo}:{args.output} failed due to {e}, therefore skipping, and not adding to dataframe', args)
                 continue
+
+            finally:
+                if refine_box is not None:
+                    del refine_box
+                if ds is not None:
+                    try:
+                        ds.close()
+                    except Exception:
+                        pass
+                    del ds
+                gc.collect()
             
         else:
             print_mpi(f'Snapshot {args.halo}:{args.output} is not in sfr_df, therefore skipping, and not adding to dataframe', args)
