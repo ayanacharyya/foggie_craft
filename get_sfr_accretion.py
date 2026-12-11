@@ -13,7 +13,6 @@
 """
 from foggie_header import *
 from mpi4py import MPI
-import ctypes
 import gc
 import socket
 
@@ -22,10 +21,6 @@ HOSTNAME = socket.gethostname()
 SFR_CACHE = {}
 MASS_CACHE = {}
 
-try:
-    LIBC = ctypes.CDLL('libc.so.6')
-except Exception:
-    LIBC = None
 
 # -----------------------------------------------------------------------------
 def print_mpi(string, args):
@@ -36,13 +31,51 @@ def print_mpi(string, args):
     myprint_orig(f'[{comm.rank}] {{{HOSTNAME}}} {string}\n', args)
 
 # -----------------------------------------------------------------------------
-def release_memory():
-    gc.collect()
-    if LIBC is not None:
+def get_rss_gb():
+    try:
+        with open('/proc/self/status') as f:
+            for line in f:
+                if line.startswith('VmRSS:'):
+                    return int(line.split()[1]) / (1024.0 * 1024.0)
+    except Exception:
+        pass
+    return -1.0
+
+# -----------------------------------------------------------------------------
+def merge_and_load_existing(output_dfname, args):
+    '''
+    Merges any existing output_dfname and leftover _rank*.csv files on rank 0,
+    saves the deduplicated checkpoint to output_dfname, and returns completed (halo, snap) pairs.
+    '''
+    rank_files = sorted(glob.glob(output_dfname.replace('.csv', '_rank*.csv')))
+    dfs = []
+    if os.path.exists(output_dfname):
         try:
-            LIBC.malloc_trim(0)
-        except Exception:
-            pass
+            dfs.append(pd.read_csv(output_dfname, dtype={'halo': str, 'snap': str}))
+        except Exception as e:
+            print_mpi(f'Warning: could not read {output_dfname}: {e}', args)
+
+    for rf in rank_files:
+        try:
+            dfs.append(pd.read_csv(rf, dtype={'halo': str, 'snap': str}))
+        except Exception as e:
+            print_mpi(f'Warning: could not read {rf}: {e}', args)
+
+    if len(dfs) == 0:
+        return set()
+
+    merged_df = pd.concat(dfs, ignore_index=True)
+    merged_df['halo'] = merged_df['halo'].astype(str).str.zfill(4)
+    merged_df['snap'] = merged_df['snap'].astype(str)
+    merged_df = merged_df.drop_duplicates(subset=['halo', 'snap'], keep='last').reset_index(drop=True)
+    merged_df.to_csv(output_dfname, index=False)
+
+    for rf in rank_files:
+        if os.path.exists(rf):
+            os.remove(rf)
+
+    print_mpi(f'Merged checkpoint into {output_dfname} ({len(merged_df)} completed snapshots)', args)
+    return set(zip(merged_df['halo'], merged_df['snap']))
 
 # -----------------------------------------------------------------------------
 def get_sfr_df(args):
@@ -69,9 +102,9 @@ def get_sfr_df(args):
 def _load_mass_hdf5(mass_filename, args):
     if mass_filename in MASS_CACHE:
         return MASS_CACHE[mass_filename]
-    if len(MASS_CACHE) >= 2: # cap cache at 2 files per rank to keep RSS small
+    if len(MASS_CACHE) >= 2:
         MASS_CACHE.clear()
-        release_memory()
+        gc.collect()
     if os.path.exists(mass_filename):
         print_mpi(f'Reading in {mass_filename}', args)
         MASS_CACHE[mass_filename] = pd.read_hdf(mass_filename, key='all_data')
@@ -152,7 +185,6 @@ def get_accretion_rates(region, disk_rad_kpc, args, shell_width_kpc=1.0, delta_t
     if exclude_ism and rho_cut is not None:
         rho = region['gas', 'density'].in_units('g/cm**3').ndarray_view()
         inflow_mask = inflow_mask & (rho <= rho_cut)
-        del rho
 
     # ----method == 'shell_flux'-----
     shell_mask = inflow_mask & (rad <= disk_rad_kpc + shell_width_kpc)
@@ -163,8 +195,6 @@ def get_accretion_rates(region, disk_rad_kpc, args, shell_width_kpc=1.0, delta_t
     travel_dist_kpc = np.abs(vrad) * dt_yr
     ballistic_mask = inflow_mask & ((rad - disk_rad_kpc) <= travel_dist_kpc)
     acc_rate_ballistic = np.sum(mass[ballistic_mask]) / dt_yr
-
-    del rad, vrad, mass, inflow_mask, shell_mask, travel_dist_kpc, ballistic_mask
 
     print_mpi(f'Obtained accretion rates = {acc_rate_shell:.2f} Msun/yr from the shell method and {acc_rate_ballistic:.2f} Msun/yr from the ballistic method, for snap {args.halo}:{args.output}', args)
 
@@ -186,10 +216,6 @@ def get_radius_mass(region, args, rho_cut=None, shell_width_kpc=1.0):
     star_rad = box['stars', 'radius_corrected'].in_units('kpc').ndarray_view()
     star_mass = box['stars', 'particle_mass'].in_units('Msun').ndarray_view()
 
-    if rho_cut is not None:
-        box.clear_data()
-        del box
-
     if len(star_rad) == 0:
         return np.nan, np.nan
 
@@ -206,11 +232,79 @@ def get_radius_mass(region, args, rho_cut=None, shell_width_kpc=1.0):
     disk_rad_kpc = edges[index + 1] # outer radius enclosing mass_cum_sums[index] (ensures >= 1 kpc)
     log_stellar_mass = np.log10(mass_cum_sums[index]) if mass_cum_sums[index] > 0 else np.nan
 
-    del star_rad, star_mass
-
     print_mpi(f'Obtained log stellar mass = {log_stellar_mass:.2f} within radius {disk_rad_kpc:.1f} kpc, for snap {args.halo}:{args.output}', args)
 
     return disk_rad_kpc, log_stellar_mass
+
+# -----------------------------------------------------------------------------
+def _process_snapshot_in_child(args):
+    '''
+    Runs yt snapshot loading and measurements inside an isolated forked child process.
+    If yt/HDF5 hits a C-level SIGSEGV on a bad snapshot, only this child dies instead of mpiexec.
+    '''
+    read_fd, write_fd = os.pipe()
+    sys.stdout.flush()
+    sys.stderr.flush()
+
+    pid = os.fork()
+    if pid == 0:
+        os.close(read_fd)
+        try:
+            halos_df_name = args.code_path + f'halo_infos/00{args.halo}/{args.run}/halo_cen_smoothed'
+            ds, refine_box = load_sim(args, region='refine_box', do_filter_particles=True, disk_relative=False, halo_c_v_name=halos_df_name)
+
+            args.current_time = ds.current_time.in_units('Gyr').tolist()
+            rho_cut = get_density_cut(args.current_time) # based on Cassi's CGM-ISM density cut-off
+
+            sphere_rad_kpc = 40.0
+            center = getattr(ds, 'halo_center_kpc', refine_box.center)
+            sp = ds.sphere(center, (sphere_rad_kpc, 'kpc'))
+            sp.set_field_parameter('bulk_velocity', refine_box.get_field_parameter('bulk_velocity'))
+
+            diskrad, log_mstar_from_snap = get_radius_mass(sp, args, rho_cut=rho_cut, shell_width_kpc=1.)
+            if np.isnan(log_mstar_from_snap):
+                raise ValueError('Failed to compute disk radius and stellar mass')
+
+            target_region = refine_box if diskrad >= (sphere_rad_kpc - 5.0) else sp
+            if target_region is refine_box:
+                diskrad, log_mstar_from_snap = get_radius_mass(refine_box, args, rho_cut=rho_cut, shell_width_kpc=1.)
+
+            acc_rate_shell, acc_rate_ballistic = get_accretion_rates(target_region, diskrad, args, shell_width_kpc=1., exclude_ism=False, rho_cut=rho_cut)
+
+            payload = pkl.dumps(('ok', (float(diskrad), float(log_mstar_from_snap), float(acc_rate_shell), float(acc_rate_ballistic))))
+        except Exception as e:
+            payload = pkl.dumps(('err', str(e)))
+
+        try:
+            os.write(write_fd, payload)
+        finally:
+            os.close(write_fd)
+            sys.stdout.flush()
+            sys.stderr.flush()
+            os._exit(0)
+    else:
+        os.close(write_fd)
+        chunks = []
+        while True:
+            chunk = os.read(read_fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        os.close(read_fd)
+        _, status = os.waitpid(pid, 0)
+
+        if os.WIFSIGNALED(status):
+            sig = os.WTERMSIG(status)
+            raise RuntimeError(f'Child worker killed by C-level signal {sig} (possible corrupt HDF5/yt snapshot)')
+        if os.WIFEXITED(status) and os.WEXITSTATUS(status) != 0:
+            raise RuntimeError(f'Child worker exited with non-zero status {os.WEXITSTATUS(status)}')
+        if len(chunks) == 0:
+            raise RuntimeError('Child worker returned empty payload')
+
+        tag, data = pkl.loads(b''.join(chunks))
+        if tag == 'err':
+            raise RuntimeError(data)
+        return data
 
 # -----main code-----------------
 if __name__ == '__main__':
@@ -237,29 +331,34 @@ if __name__ == '__main__':
             list_of_sims.extend(get_all_sims_for_this_halo(args)) # all snapshots of this particular halo
     else:
         list_of_sims = list(itertools.product(halos, args.output_arr))
-    total_snaps = len(list_of_sims)
 
-    # --------domain decomposition; strided for load & memory balance across ranks-------------
+    # --------MPI setup & checkpoint resume-------------
     comm = MPI.COMM_WORLD
     ncores = comm.size
     rank = comm.rank
     print_master('Total number of MPI ranks = ' + str(ncores) + '. Starting at: {:%Y-%m-%d %H:%M:%S}'.format(datetime.now()), args)
-    comm.Barrier() # wait till all cores reached here and then resume
+
+    completed_snaps = merge_and_load_existing(output_dfname, args) if rank == 0 else set()
+    completed_snaps = comm.bcast(completed_snaps, root=0)
+    comm.Barrier()
+
+    list_of_sims = [(str(h).zfill(4), str(s)) for (h, s) in list_of_sims if (str(h).zfill(4), str(s)) not in completed_snaps]
+    random.Random(42).shuffle(list_of_sims)
+    total_snaps = len(list_of_sims)
 
     my_sims = list_of_sims[rank::ncores]
     my_sims = my_sims[args.start_index:]
 
     # -------------loop over snapshots-----------------
-    rank_dfname = output_dfname.replace('.csv', f'_rank{rank}.csv') if ncores > 1 else output_dfname
-    if os.path.exists(rank_dfname): os.remove(rank_dfname)
+    rank_dfname = output_dfname.replace('.csv', f'_rank{rank}.csv')
 
-    print_mpi(f'Operating on {len(my_sims)} out of {total_snaps} snapshots', args)
+    print_mpi(f'Operating on {len(my_sims)} remaining snapshots out of {total_snaps} total remaining', args)
 
     for idx, this_sim in enumerate(my_sims):
         start_time_this_snapshot = datetime.now()
         args.halo = this_sim[0]
         args.output = this_sim[1]
-        print_mpi(f'Doing snapshot {this_sim[1]} of halo {this_sim[0]} ({idx + 1}/{len(my_sims)})...', args)
+        print_mpi(f'Doing snapshot {this_sim[1]} of halo {this_sim[0]} ({idx + 1}/{len(my_sims)}) [Parent RSS: {get_rss_gb():.2f} GB]...', args)
 
         sfr_df = get_sfr_df(args) # reading SFR df
 
@@ -268,36 +367,11 @@ if __name__ == '__main__':
             sfr = sfr_df[sfr_df['output'] == args.output]['sfr'].values[0]
             args.current_redshift = sfr_df[sfr_df['output'] == args.output]['redshift'].values[0]
             
-            ds = None
-            refine_box = None
-            sp = None
             try:
-                # ---------------reading in the snapshot-----------------
-                halos_df_name = args.code_path + f'halo_infos/00{args.halo}/{args.run}/halo_cen_smoothed'
-                ds, refine_box = load_sim(args, region='refine_box', do_filter_particles=True, disk_relative=False, halo_c_v_name=halos_df_name)
-                
-                args.current_time = ds.current_time.in_units('Gyr').tolist()
-                rho_cut = get_density_cut(args.current_time) # based on Cassi's CGM-ISM density cut-off
+                # ------isolated child worker prevents C-level segfaults & memory leaks--------
+                args.diskrad, log_mstar_from_snap, acc_rate_shell, acc_rate_ballistic = _process_snapshot_in_child(args)
 
-                # Restrict yt queries to a 60 kpc central sphere (10-30x less RAM than full refine_box)
-                sphere_rad_kpc = 60.0
-                center = getattr(ds, 'halo_center_kpc', refine_box.center)
-                sp = ds.sphere(center, (sphere_rad_kpc, 'kpc'))
-                sp.set_field_parameter('bulk_velocity', refine_box.get_field_parameter('bulk_velocity'))
-
-                # ------determining extent for computing mass and accretion rate--------
-                args.diskrad, log_mstar_from_snap = get_radius_mass(sp, args, rho_cut=rho_cut, shell_width_kpc=1.)
-                if np.isnan(log_mstar_from_snap):
-                    raise ValueError('Failed to compute disk radius and stellar mass')
-
-                # Fallback to full refine_box only if disk radius approaches the 60 kpc sphere boundary
-                target_region = refine_box if args.diskrad >= (sphere_rad_kpc - 5.0) else sp
-                if target_region is refine_box:
-                    args.diskrad, log_mstar_from_snap = get_radius_mass(refine_box, args, rho_cut=rho_cut, shell_width_kpc=1.)
-
-                acc_rate_shell, acc_rate_ballistic = get_accretion_rates(target_region, args.diskrad, args, shell_width_kpc=1., exclude_ism=False, rho_cut=rho_cut)
-
-                # ------determining stellar mass--------                
+                # ------determining stellar mass from profile--------                
                 _, mgas, mstar, half_mass_radius = get_masses_and_re(args, get_re_using='gas_HI_mass')
                 log_mstar_from_profile = np.log10(mstar)
                 log_mgas_from_profile = np.log10(mgas)
@@ -308,31 +382,6 @@ if __name__ == '__main__':
             except Exception as e:
                 print_mpi(f'Snapshot {args.halo}:{args.output} failed due to {e}, therefore skipping, and not adding to dataframe', args)
                 continue
-
-            finally:
-                if sp is not None:
-                    try:
-                        sp.clear_data()
-                    except Exception:
-                        pass
-                    del sp
-                if refine_box is not None:
-                    try:
-                        refine_box.clear_data()
-                    except Exception:
-                        pass
-                    del refine_box
-                if ds is not None:
-                    try:
-                        ds.index.clear_all_data()
-                    except Exception:
-                        pass
-                    try:
-                        ds.close()
-                    except Exception:
-                        pass
-                    del ds
-                release_memory()
             
         else:
             print_mpi(f'Snapshot {args.halo}:{args.output} is not in sfr_df, therefore skipping, and not adding to dataframe', args)
@@ -345,16 +394,8 @@ if __name__ == '__main__':
     
     # -----------merging per-rank dataframes on rank 0---------------
     comm.Barrier()
-    if ncores > 1 and rank == 0:
-        rank_dfs = []
-        for r in range(ncores):
-            r_file = output_dfname.replace('.csv', f'_rank{r}.csv')
-            if os.path.exists(r_file):
-                rank_dfs.append(pd.read_csv(r_file))
-                os.remove(r_file)
-        if len(rank_dfs) > 0:
-            merged_df = pd.concat(rank_dfs, ignore_index=True)
-            merged_df.to_csv(output_dfname, index=False)
+    if rank == 0:
+        merge_and_load_existing(output_dfname, args)
 
     print_master(f'Saved dataframe as {output_dfname}', args)
 
