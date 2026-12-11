@@ -66,89 +66,13 @@ def fit_accretion_powerlaw_log(sigma_sfr, sigma_accr, sigma_0=10.0):
     }
 
 # ------------------------------------------------------------------------------------------------
-def plot_sfra_old(df_master, args, xcol='sigma_sfr', ycol='sigma_accr_rate_shell', colorcol=None):
-    '''
-    Plot mass vs SFR in a single panel
-    Saves plot
-    Returns axis handle
-    '''
-    label_dict = {'log_star_mass': r'$\log$ [M$_*$/M$_{\odot}$]', 
-                  'log_gas_mass': r'$\log$ [M$_{\rm gas}$/M$_{\odot}$]', 
-                  'sfr': r'SFR [M$_{\odot}$ yr$^{-1}$]', 
-                  'log_sfr': r'$\log$ [SFR/M$_{\odot}$ yr$^{-1}$]', 
-                  'redshift': 'Redshift',
-                  'sigma_sfr': r'$\Sigma_{\rm SFR}$ [M$_{\odot}$ yr$^{-1}$ kpc$^{-2}$]', 
-                  'sigma_accr_rate_shell': r'$\Sigma_{\rm acc, shell}$ [M$_{\odot}$ yr$^{-1}$ kpc$^{-2}$]', 
-                  'sigma_accr_rate_ballistic': r'$\Sigma_{\rm acc, ballistic}$ [M$_{\odot}$ yr$^{-1}$ kpc$^{-2}$]', 
-                  }
-    log_mass_bins = np.arange(9.0, 11.5 + 0.5, 0.5)
-
-    # --------------setting up figure---------
-    fig, axes = plt.subplots(1, len(log_mass_bins) - 1, figsize=(14, 4))
-    fig.subplots_adjust(left=0.07, bottom=0.13, right=0.98 if colorcol is None else 0.95, top=0.98)
-
-    marker_arr = ['o', 's', '^', 'P', 'd', '*']
-    color_arr = ['cornflowerblue', 'salmon', 'sienna', 'goldenrod', 'darkgreen', 'teal']
-    df_master = df_master.sort_values(by=xcol)
-
-    # -------------plotting-------------
-    for index1, ax in enumerate(axes):
-        log_mass_min = log_mass_bins[index1]
-        log_mass_max = log_mass_bins[index1 + 1]
-        df = df_master[df_master['log_star_mass'].between(log_mass_min, log_mass_max)]
-        
-        if len(df) > 0:
-            # ------looping over halos-----------
-            for index, this_halo in enumerate(pd.unique(df['halo'])):
-                df_sub = df[df['halo'] == this_halo]
-                color = df_sub[colorcol] if colorcol is not None else color_arr[index]
-                p = ax.scatter(df_sub[xcol], df_sub[ycol], c=color, s=70, lw=0.5, ec='k', marker=marker_arr[index], alpha=0.6, 
-                               vmin=0 if colorcol == 'redshift' else None, vmax= 6 if colorcol == 'redshift' else None)
-
-            # -------------fitting-------------
-            params = fit_accretion_powerlaw_log(df[xcol].values, df[ycol].values, sigma_0=sigma_sfr0)
-
-            x_grid = np.logspace(np.log10(df[xcol].min()), np.log10(df[xcol].max()), 20)
-            y_fit_quant = ufloat(params['a0'], params['a0_err']) * sigma_sfr0 * ((x_grid / sigma_sfr0) ** ufloat(params['gamma'], params['gamma_err']))
-
-            y_fit = unp.nominal_values(y_fit_quant)
-            y_low = y_fit - unp.std_devs(y_fit_quant)
-            y_high = y_fit + unp.std_devs(y_fit_quant)
-
-            ax.plot(x_grid, y_fit, color='crimson', lw=1, ls="--")
-            ax.fill_between(x_grid, y_low, y_high, color='salmon', alpha=0.2, lw=0)
-
-            label = r'$\log$ [M$_*$/M$_{\odot}$] $\in$' + f'[{log_mass_min}, {log_mass_max}]\n' + rf"Fit: $a_0={params['a0']:.2f}\pm{params['a0_err']:.2f}$," + f'\n' + rf"$\gamma={params['gamma']:.2f}\pm{params['gamma_err']:.2f}$"
-            ax.text(0.05, 0.05, label, ha='left', va='bottom', fontsize=args.fontsize / args.fontfactor, transform=ax.transAxes)
-
-        # ----------annotating and saving-----------
-        ax = annotate_axes(ax, label_dict[xcol], label_dict[ycol], args=args, 
-                           label= f'{len(pd.unique(df["halo"]))} halos\n{len(df)} snapshots', yloc=0.95,
-                           clabel='' if colorcol is None or index1 < len(axes) - 1 else label_dict[colorcol], hide_cbar=colorcol is None or index1 < len(axes) - 1, p=p, cticks_integer=True,
-                           hide_xaxis=False, hide_yaxis=index1 > 0,
-                           )
-
-        ax.set_xlim(1e-3, 3)
-        ax.set_ylim(1e-3, 3)
-
-        ax.set_yscale('log')
-        ax.set_xscale('log')
-
-    # --------saving figure----------
-    colortext = f'_colorby_{colorcol}' if colorcol is not None else ''
-    figname = f'{xcol}_vs_{ycol}{colortext}.png'
-    save_fig(fig, args.plot_dir, figname, args=args, dpi=300)
-
-    return ax
-
-# ------------------------------------------------------------------------------------------------
-def plot_sfra(df_master, args, xcol='sigma_sfr', ycol='sigma_accr_rate_shell', colorcol=None, mode=1, bin_cmap='plasma', cmap='viridis'):
+def plot_sfra(df_master, args, xcol='sigma_sfr', ycol='sigma_accr_rate_shell', colorcol=None, mode=1, bin_cmap='plasma', cmap='viridis', save_fits=True):
     '''
     Plot Sigma_SFR vs Sigma_accr in two modes:
       mode=1 : split into squarish grid of mass-bin subplots with one shared colorbar on the right
       mode=2 : single panel with all data plotted, and power-law fits computed per mass bin
-    Saves plot
-    Returns axis handle(s)
+    Saves plot and (optionally) a DataFrame of mass-binned fit parameters
+    Returns DataFrame of fit results per mass bin
     '''
     label_dict = {'log_star_mass': r'$\log$ [M$_*$/M$_{\odot}$]', 
                   'log_gas_mass': r'$\log$ [M$_{\rm gas}$/M$_{\odot}$]', 
@@ -171,6 +95,8 @@ def plot_sfra(df_master, args, xcol='sigma_sfr', ycol='sigma_accr_rate_shell', c
     vmin = 0 if colorcol == 'redshift' else (df_master[colorcol].min() if colorcol is not None else None)
     vmax = 6 if colorcol == 'redshift' else (df_master[colorcol].max() if colorcol is not None else None)
 
+    fit_records = []
+
     # ============================================================================================
     # MODE 1: Squarish subplot grid split by mass bins + single shared colorbar on the right
     # ============================================================================================
@@ -190,7 +116,22 @@ def plot_sfra(df_master, args, xcol='sigma_sfr', ycol='sigma_accr_rate_shell', c
             row_id, col_id = divmod(index1, ncol)
             log_mass_min = log_mass_bins[index1]
             log_mass_max = log_mass_bins[index1 + 1]
+            log_mass_mid = 0.5 * (log_mass_min + log_mass_max)
             df = df_master[df_master['log_star_mass'].between(log_mass_min, log_mass_max)]
+
+            rec = {
+                'bin_idx': index1,
+                'log_mass_min': log_mass_min,
+                'log_mass_max': log_mass_max,
+                'log_mass_mid': log_mass_mid,
+                'n_halos': len(pd.unique(df['halo'])) if len(df) > 0 else 0,
+                'n_snapshots': len(df),
+                'sigma_0': sigma_sfr0,
+                'a0': np.nan,
+                'a0_err': np.nan,
+                'gamma': np.nan,
+                'gamma_err': np.nan,
+            }
 
             ax.text(0.05, 0.18, r'$\log$ [M$_*$/M$_{\odot}$] $\in$' + f' [{log_mass_min:.1f}, {log_mass_max:.1f}]', color='k', ha='left', va='bottom', fontsize=args.fontsize / args.fontfactor, transform=ax.transAxes)
 
@@ -208,6 +149,7 @@ def plot_sfra(df_master, args, xcol='sigma_sfr', ycol='sigma_accr_rate_shell', c
                     params = fit_accretion_powerlaw_log(df[xcol].values, df[ycol].values, sigma_0=sigma_sfr0)
                     a0, a0_err = params['a0'], params['a0_err']
                     gamma, gamma_err = params['gamma'], params['gamma_err']
+                    rec.update({'a0': a0, 'a0_err': a0_err, 'gamma': gamma, 'gamma_err': gamma_err})
 
                     pos = df[xcol] > 0
                     x_grid = np.logspace(np.log10(df.loc[pos, xcol].min()), np.log10(df.loc[pos, xcol].max()), 50)
@@ -223,6 +165,8 @@ def plot_sfra(df_master, args, xcol='sigma_sfr', ycol='sigma_accr_rate_shell', c
                     label = (rf'Fit: $a_0={a0:.2f}\pm{a0_err:.2f}$,' + '\n'
                              + rf'      $\gamma={gamma:.2f}\pm{gamma_err:.2f}$')
                     ax.text(0.05, 0.05, label, color='crimson', ha='left', va='bottom', fontsize=args.fontsize / args.fontfactor, transform=ax.transAxes)
+
+            fit_records.append(rec)
 
             # ----------annotating-----------
             # Show x-axis if this is the bottom-most active panel in its column
@@ -253,8 +197,6 @@ def plot_sfra(df_master, args, xcol='sigma_sfr', ycol='sigma_accr_rate_shell', c
                 cbar.locator = ticker.MaxNLocator(integer=True)
                 cbar.update_ticks()
 
-        out_ax = axes
-
     # ============================================================================================
     # MODE 2: Single panel with all data + discrete color-coded fits per mass bin
     # ============================================================================================
@@ -280,12 +222,28 @@ def plot_sfra(df_master, args, xcol='sigma_sfr', ycol='sigma_accr_rate_shell', c
         for index1 in range(n_bins):
             log_mass_min = log_mass_bins[index1]
             log_mass_max = log_mass_bins[index1 + 1]
+            log_mass_mid = 0.5 * (log_mass_min + log_mass_max)
             df = df_master[df_master['log_star_mass'].between(log_mass_min, log_mass_max)]
+
+            rec = {
+                'bin_idx': index1,
+                'log_mass_min': log_mass_min,
+                'log_mass_max': log_mass_max,
+                'log_mass_mid': log_mass_mid,
+                'n_halos': len(pd.unique(df['halo'])) if len(df) > 0 else 0,
+                'n_snapshots': len(df),
+                'sigma_0': sigma_sfr0,
+                'a0': np.nan,
+                'a0_err': np.nan,
+                'gamma': np.nan,
+                'gamma_err': np.nan,
+            }
 
             if len(df) > 1:
                 params = fit_accretion_powerlaw_log(df[xcol].values, df[ycol].values, sigma_0=sigma_sfr0)
                 a0, a0_err = params['a0'], params['a0_err']
                 gamma, gamma_err = params['gamma'], params['gamma_err']
+                rec.update({'a0': a0, 'a0_err': a0_err, 'gamma': gamma, 'gamma_err': gamma_err})
 
                 pos = df[xcol] > 0
                 x_grid = np.logspace(np.log10(df.loc[pos, xcol].min()), np.log10(df.loc[pos, xcol].max()), 50)
@@ -301,6 +259,8 @@ def plot_sfra(df_master, args, xcol='sigma_sfr', ycol='sigma_accr_rate_shell', c
                             + r'$\gamma$' + f'={gamma:5.2f}±{gamma_err:4.2f}')
                 ax.plot(x_grid, y_fit, color=c_bin, lw=2.0, ls='--', zorder=5, label=leg_label)
                 ax.fill_between(x_grid, y_low, y_high, color=c_bin, alpha=0.15, lw=0, zorder=4)
+
+            fit_records.append(rec)
 
         # -----compact legend for mass-bin fits-------
         leg = ax.legend(loc='lower right', title=r'$\log\,[M_*/M_\odot]$ fit',
@@ -322,17 +282,23 @@ def plot_sfra(df_master, args, xcol='sigma_sfr', ycol='sigma_accr_rate_shell', c
         ax.set_yscale('log')
         ax.set_xscale('log')
 
-        out_ax = ax
-
     else:
         raise ValueError("mode must be 1 (mass-bin subplots) or 2 (single panel with binned fits)")
 
-    # --------saving figure----------
+    # --------saving figure and fit table----------
     colortext = f'_colorby_{colorcol}' if colorcol is not None else ''
-    figname = f'{xcol}_vs_{ycol}{colortext}_mode{mode}.png'
+    base_name = f'{xcol}_vs_{ycol}{colortext}_mode{mode}'
+    figname = f'{base_name}.png'
     save_fig(fig, args.plot_dir, figname, args=args, dpi=300)
 
-    return out_ax
+    fit_df = pd.DataFrame(fit_records)
+    if save_fits:
+        outfilename = Path(args.data_dir) / f'sfra_fits_{xcol}_vs_{ycol}.csv'
+        fit_csv_path = os.path.join(outfilename)
+        fit_df.to_csv(fit_csv_path, index=False)
+        print(f'Saved fitted parameters in {outfilename}')
+
+    return fit_df
 
 # -----main code-----------------
 if __name__ == '__main__':
@@ -358,8 +324,8 @@ if __name__ == '__main__':
     df = read_snap_list(args, filename=filename)
 
     # -----------make plot--------------------
-    ax = plot_sfra(df, args, xcol='sigma_sfr', ycol='sigma_accr_rate_shell', colorcol='redshift', mode=1)
-    #ax = plot_sfra(df, args, xcol='sigma_sfr', ycol='sigma_accr_rate_shell', colorcol='log_star_mass', mode=2, cmap='plasma')
-    #ax = plot_sfra(df, args, xcol='sigma_sfr', ycol='sigma_accr_rate_ballistic', colorcol='log_star_mass')
+    fit_df = plot_sfra(df, args, xcol='sigma_sfr', ycol='sigma_accr_rate_shell', colorcol='redshift', mode=1)
+    #fit_df = plot_sfra(df, args, xcol='sigma_sfr', ycol='sigma_accr_rate_shell', colorcol='log_star_mass', mode=2, cmap='plasma')
+    #fit_df = plot_sfra(df, args, xcol='sigma_sfr', ycol='sigma_accr_rate_ballistic', colorcol='log_star_mass')
 
     print('Completed in %s' % timedelta(seconds=(datetime.now() - start_time).seconds))
