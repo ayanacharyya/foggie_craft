@@ -133,7 +133,7 @@ def plot_sfra(df_master, args, xcol='sigma_sfr', ycol='sigma_accr_rate_shell', c
                 'gamma_err': np.nan,
             }
 
-            ax.text(0.05, 0.18, r'$\log$ [M$_*$/M$_{\odot}$] $\in$' + f' [{log_mass_min:.1f}, {log_mass_max:.1f}]', color='k', ha='left', va='bottom', fontsize=args.fontsize / args.fontfactor, transform=ax.transAxes)
+            ax.text(0.95, 0.18, r'$\log$ [M$_*$/M$_{\odot}$] $\in$' + f' [{log_mass_min:.1f}, {log_mass_max:.1f}]', color='k', ha='right', va='bottom', fontsize=args.fontsize / args.fontfactor, transform=ax.transAxes)
 
             if len(df) > 0:
                 # ------looping over halos-----------
@@ -164,7 +164,7 @@ def plot_sfra(df_master, args, xcol='sigma_sfr', ycol='sigma_accr_rate_shell', c
 
                     label = (rf'Fit: $a_0={a0:.2f}\pm{a0_err:.2f}$,' + '\n'
                              + rf'      $\gamma={gamma:.2f}\pm{gamma_err:.2f}$')
-                    ax.text(0.05, 0.05, label, color='crimson', ha='left', va='bottom', fontsize=args.fontsize / args.fontfactor, transform=ax.transAxes)
+                    ax.text(0.95, 0.05, label, color='crimson', ha='right', va='bottom', fontsize=args.fontsize / args.fontfactor, transform=ax.transAxes)
 
             fit_records.append(rec)
 
@@ -178,8 +178,8 @@ def plot_sfra(df_master, args, xcol='sigma_sfr', ycol='sigma_accr_rate_shell', c
                                hide_xaxis=hide_xaxis, hide_yaxis=hide_yaxis,
                                )
 
-            ax.set_xlim(1e-3, 3)
-            ax.set_ylim(1e-3, 3)
+            ax.set_xlim(1e-3, 11)
+            ax.set_ylim(7e-3, 11)
             ax.set_yscale('log')
             ax.set_xscale('log')
 
@@ -277,8 +277,8 @@ def plot_sfra(df_master, args, xcol='sigma_sfr', ycol='sigma_accr_rate_shell', c
                            hide_xaxis=False, hide_yaxis=False,
                            )
 
-        ax.set_xlim(1e-3, 3)
-        ax.set_ylim(1e-3, 3)
+        ax.set_xlim(1e-3, 11)
+        ax.set_ylim(1e-3, 11)
         ax.set_yscale('log')
         ax.set_xscale('log')
 
@@ -307,25 +307,18 @@ if __name__ == '__main__':
     args.fontsize = 12
     args.fontfactor = 1.2
     sigma_sfr0 = 1 #Msun/yr/kpc^2
-    '''
-    # -----------------------merging snapshot lists----------------------------------
-    filenames = str(args.data_dir / 'sfr_accretion_upto_disk_rank*.csv')
-    files = glob.glob(filenames)
-    dfs = []
-    for file in files:
-        print(f'Reading {file.split("/")[-1]}')
-        dfs.append(pd.read_csv(file))
-    df_merged = pd.concat(dfs, ignore_index=True)
-    df_merged.to_csv(filenames.replace('_rank*', ''), index=False)
-    '''
+
     # -----------------------read in snapshot list----------------------------------
     filename = args.data_dir / 'sfr_accretion_upto_disk.csv'
-    #filename = args.data_dir / 'sfr_accretion_upto_disk_partial.csv'
     df = read_snap_list(args, filename=filename)
+    #df = df[df['redshift'].between(1,1.7)]
 
     # -----------make plot--------------------
     fit_df = plot_sfra(df, args, xcol='sigma_sfr', ycol='sigma_accr_rate_shell', colorcol='redshift', mode=1)
+    #fit_df = plot_sfra(df, args, xcol='sigma_sfr', ycol='sigma_accr_rate_shell', colorcol=None, mode=1)
     #fit_df = plot_sfra(df, args, xcol='sigma_sfr', ycol='sigma_accr_rate_shell', colorcol='log_star_mass', mode=2, cmap='plasma')
+    #fit_df = plot_sfra(df, args, xcol='sigma_sfr', ycol='sigma_accr_rate_shell', colorcol='redshift', mode=2, cmap='plasma')
+    #fit_df = plot_sfra(df, args, xcol='sigma_sfr', ycol='sigma_accr_rate_shell', colorcol=None, mode=2, cmap='plasma')
     #fit_df = plot_sfra(df, args, xcol='sigma_sfr', ycol='sigma_accr_rate_ballistic', colorcol='log_star_mass')
 
     print('Completed in %s' % timedelta(seconds=(datetime.now() - start_time).seconds))

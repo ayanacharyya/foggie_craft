@@ -31,7 +31,7 @@ def make_hdu(data, quant, name_suffix, args):
     header['WIDTH'] = (args.plot_width, 'kpc')
     
     for ind in range(2):
-        header[f'CRPIX{ind+1}'] = np.shape(data)[ind] / 2.
+        header[f'CRPIX{ind+1}'] = (np.shape(data)[1 - ind] + 1) / 2. # FITS pixels are 1-based, so the image centre of an N-pixel axis is at (N+1)/2; NAXIS1 (x) is shape[1]
         header[f'CRVAL{ind+1}'] = 0.
         header[f'CDELT{ind+1}'] = (args.kpc_per_pix_proj, 'kpc')
 
@@ -41,9 +41,9 @@ def make_hdu(data, quant, name_suffix, args):
     return hdu
 
 # --------------------------------------------------------------------------------------------------------
-def write_projected_frb(quant_arr, args):
+def write_projected_frb(quant_arr, fitsname, args):
     '''
-    Write projected edge on and face on views as FRB on to fits file
+    Write projected edge on and face on views as FRB on to fits file <fitsname>
     Return fits hdulist
     '''
     # ----------reading in snapshot-----------
@@ -75,6 +75,11 @@ def write_projected_frb(quant_arr, args):
     norm_L = get_AM_vector(ds, radius_kpc=3., use_particles=False)
     img_hdu_list = []
     primary_hdu = fits.PrimaryHDU()
+    primary_hdu.header['HALO'] = args.halo
+    primary_hdu.header['RUN'] = args.run
+    primary_hdu.header['OUTPUT'] = args.output
+    primary_hdu.header['REDSHIFT'] = args.current_redshift
+    primary_hdu.header['TIME'] = (args.current_time, 'Gyr')
     img_hdu_list.append(primary_hdu)
 
     args.plot_width = box_width / 1.44 # back to the intended width of the FRB image
@@ -154,6 +159,15 @@ def plot_projections_from_frb(data_proj, args, ax=None, clim=None,  cmap='viridi
         except: pass
 
     return ax
+
+# --------------------------------------------------------------------------------------------------------
+def get_center_pix(data):
+    '''
+    Computes the 0-based pixel index of the geometric centre of a 2D image, i.e. (N-1)/2 along each axis
+    Returns (y, x) tuple, in the format expected by bin_vertical_cones() and bin_horizontal_cones()
+    '''
+    ny, nx = np.shape(data)
+    return ((ny - 1) / 2., (nx - 1) / 2.)
 
 # --------------------------------------------------------------------------------------------------------
 def bin_vertical_cones(data, center, opening_angle_deg, bin_edges):
@@ -356,7 +370,7 @@ if __name__ == '__main__':
     # ---------------getting the metallicity profile----------------
     if not os.path.exists(fitsname) or args.clobber:
         print(f']\n{fitsname} does not exist. Creating afresh..')
-        hdul = write_projected_frb(quant_arr, args)
+        hdul = write_projected_frb(quant_arr, fitsname, args)
     else:
         print(f'\nReading from existing file {fitsname}')
         hdul = fits.open(fitsname)
@@ -365,23 +379,28 @@ if __name__ == '__main__':
     hdu = hdul[f'{quant_dict[quant][1].upper()} {proj} PROJ']
     proj_text = proj.replace(' ', '_').lower()
     header = hdu.header
-    crpix, crval, cdelt = header['CRPIX1'], header['CRVAL1'], header['CDELT1']
+    crval, cdelt = header['CRVAL1'], header['CDELT1']
     data = hdu.data
+    center_pix = get_center_pix(data) # 0-based (y, x) pixel index of the image centre; NOT read from CRPIX, because older fits files have CRPIX off by half a pixel
 
-    args.current_redshift = 1#header['REDSHIFT']
-    
+    if 'REDSHIFT' in header:
+        args.current_redshift = header['REDSHIFT']
+    else:
+        print(f'REDSHIFT keyword not found in header of {fitsname}, so assuming z = 1')
+        args.current_redshift = 1.
+
     # --------preparing cone bins------------
     bin_upto_pix = bin_upto_kpc / cdelt
-    nbins = int(bin_upto_kpc / bin_width_kpc)
-    rad_bins = np.linspace(0, bin_upto_pix, nbins) 
-    
-    vertical_centers, vertical_means, vertical_cone_mask, vertical_binned_map = bin_vertical_cones(data, (crpix, crpix), vertical_angle, rad_bins)
+    nbins = int(np.round(bin_upto_kpc / bin_width_kpc))
+    rad_bins = np.linspace(0, bin_upto_pix, nbins + 1) # nbins + 1 edges, i.e. nbins bins, each bin_width_kpc wide
+
+    vertical_centers, vertical_means, vertical_cone_mask, vertical_binned_map = bin_vertical_cones(data, center_pix, vertical_angle, rad_bins)
     if quant_dict[quant][7]:
         vertical_binned_map = np.log10(vertical_binned_map)
         vertical_means = np.log10(vertical_means)
         quant_dict[quant][9] = 'Log' + quant_dict[quant][9]
 
-    horizontal_centers, horizontal_means, horizontal_cone_mask, horizontal_binned_map = bin_horizontal_cones(data, (crpix, crpix), horizontal_angle, rad_bins)
+    horizontal_centers, horizontal_means, horizontal_cone_mask, horizontal_binned_map = bin_horizontal_cones(data, center_pix, horizontal_angle, rad_bins)
     if quant_dict[quant][7]:
         horizontal_binned_map = np.log10(horizontal_binned_map)
         horizontal_means = np.log10(horizontal_means)

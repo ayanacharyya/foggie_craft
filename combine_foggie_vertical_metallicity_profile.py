@@ -34,10 +34,10 @@ if __name__ == '__main__':
     files = []
     for halo in args.halo_arr:
         thisfiles = glob.glob(str(args.data_dir) + f'/*_{halo}_binned_metaledge_on{args.upto_text}.txt')
-        files.append(thisfiles)
+        files.extend(sorted(thisfiles)) # flat list, because different halos can have different number of snapshots
+    if len(files) == 0: sys.exit(f'No binned profile files found in {args.data_dir} for halos {args.halo_arr} with {args.upto_text}')
 
     # ---------------setting up the plot----------------
-    files = np.ravel(files)
     fig, ax = plt.subplots(figsize=(8, 6))
 
 
@@ -66,18 +66,21 @@ if __name__ == '__main__':
     z_minor_arr = np.array(z_minor_list)
     z_major_arr = np.array(z_major_list)
 
+    # nan-aware statistics, so that an empty bin in one halo does not wipe out that radius for all halos
     df_summary = pd.DataFrame({
         'radius_kpc': radius_grid,
-        
-        'Z_minor_median': np.median(z_minor_arr, axis=0),
-        'Z_minor_p16': np.percentile(z_minor_arr, 16, axis=0),
-        'Z_minor_p84': np.percentile(z_minor_arr, 84, axis=0),
-        'Z_minor_std': np.std(z_minor_arr, axis=0),
-        
-        'Z_major_median': np.median(z_major_arr, axis=0),
-        'Z_major_p16': np.percentile(z_major_arr, 16, axis=0),
-        'Z_major_p84': np.percentile(z_major_arr, 84, axis=0),
-        'Z_major_std': np.std(z_major_arr, axis=0),
+
+        'Z_minor_median': np.nanmedian(z_minor_arr, axis=0),
+        'Z_minor_p16': np.nanpercentile(z_minor_arr, 16, axis=0),
+        'Z_minor_p84': np.nanpercentile(z_minor_arr, 84, axis=0),
+        'Z_minor_std': np.nanstd(z_minor_arr, axis=0),
+        'Z_minor_n': np.sum(np.isfinite(z_minor_arr), axis=0),
+
+        'Z_major_median': np.nanmedian(z_major_arr, axis=0),
+        'Z_major_p16': np.nanpercentile(z_major_arr, 16, axis=0),
+        'Z_major_p84': np.nanpercentile(z_major_arr, 84, axis=0),
+        'Z_major_std': np.nanstd(z_major_arr, axis=0),
+        'Z_major_n': np.sum(np.isfinite(z_major_arr), axis=0),
     })
 
     # Plotting the median profiles with shaded regions for percentiles
