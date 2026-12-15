@@ -8,6 +8,7 @@
     Started :    29-04-2026
     Examples :   run get_foggie_vertical_metallicity_profile.py --system ayan_ssd --halo 8508 --run nref11c_nref9f --output RD0027 --upto_kpc 15
                  run get_foggie_vertical_metallicity_profile.py --system ayan_ssd --halo 2392 --run 2162_39 --output DD1360 --upto_kpc 5
+                 run get_foggie_vertical_metallicity_profile.py --system ayan_pleiades --foggie_dir /nobackupp19/aachary2/LowZRuns/ --halo 4123 --run 2520_5 --output DD1862 --upto_kpc 5
 """
 from craft_header import *
 from craft_utils import *

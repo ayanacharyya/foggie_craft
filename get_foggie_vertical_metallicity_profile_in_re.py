@@ -10,6 +10,7 @@
     Examples :   run get_foggie_vertical_metallicity_profile_in_re.py --system ayan_local --halo 8508,2878
                  run get_foggie_vertical_metallicity_profile_in_re.py --system ayan_local --do_all_halos
                  run get_foggie_vertical_metallicity_profile_in_re.py --system ayan_ssd --do_all_halos --clobber
+                 run get_foggie_vertical_metallicity_profile_in_re.py --system ayan_pleiades --foggie_dir /nobackupp19/aachary2/LowZRuns/ --do_all_halos --upto_kpc 5
 """
 from craft_header import *
 from craft_utils import *
@@ -23,6 +24,7 @@ start_time = datetime.now()
 # ----------global variables------------
 default_re_bin_edges = [0.0, 0.954, 1.909, 2.863, 3.817, 4.772, 5.726, 7.635] # R/Re bin edges of the observed stacked analysis (metallicity_bins_summary.csv); used only if the observed file is not found
 re_columns = ['re_2d_stars_kpc', 're_3d_stars_kpc', 're_hi_table_kpc', 're_disk_rad_kpc', 're_2d_gas_map_kpc'] # all the Re estimates that are computed (if possible) for each galaxy
+table_run = 'nref11c_nref9f' # the run that sfr_accretion_upto_disk.csv was made for; the table has no run column, so its values must not be used for the other (e.g. dwarf) runs of the same halo
 disk_rad_to_re = 2.8 # disk radius (~R95 of stellar mass, from get_radius_mass()) divided by this gives Re of an exponential disk with the same extent, since R95 ~ 2.8 Re for an exponential disk
 
 # --------------------------------------------------------------------------------------------------------
@@ -160,6 +162,9 @@ def get_re_from_table(args, table_filename):
     if not os.path.exists(table_filename):
         print(f'Table {table_filename} not found, so cannot get HI gas Re or disk radius based Re')
         return np.nan, np.nan
+    if args.run != table_run:
+        print(f'Table {os.path.basename(table_filename)} is only for the {table_run} runs, so cannot get HI gas Re or disk radius based Re from it for run {args.run}')
+        return np.nan, np.nan
     df = pd.read_csv(table_filename, comment='#')
     df = df[(df['halo'].astype(str) == str(args.halo)) & (df['snap'] == args.output)]
     if len(df) == 0: return np.nan, np.nan
@@ -190,6 +195,7 @@ def get_re_estimates(args, hdul, re_cache_filename, table_filename):
         re_dict = get_stellar_re_from_snap(args)
 
     re_hi_table_kpc, re_disk_rad_kpc = get_re_from_table(args, table_filename)
+    if np.isfinite(re_dict['disk_rad_kpc']): re_disk_rad_kpc = re_dict['disk_rad_kpc'] / disk_rad_to_re # prefer the disk radius computed from the snapshot itself, if available
     re_dict.update({'halo': args.halo, 'run': args.run, 'output': args.output, 'redshift': args.current_redshift,
                     're_hi_table_kpc': re_hi_table_kpc, 're_disk_rad_kpc': re_disk_rad_kpc,
                     're_2d_gas_map_kpc': get_re_from_gas_map(hdul)})
@@ -352,7 +358,7 @@ if __name__ == '__main__':
     # ----------inputs to change-------------------
     quant = 'metal'
     proj = 'EDGE ON'
-    re_method = 're_hi_table_kpc' # which Re to scale with; choose from re_columns, i.e. 're_hi_table_kpc' (HI gas half-mass radius from table), 're_disk_rad_kpc' (stellar disk radius from table / disk_rad_to_re), 're_2d_stars_kpc' (face-on projected stellar half-mass radius; very compact in FOGGIE), 're_3d_stars_kpc' or 're_2d_gas_map_kpc' (rough, depends on map extent)
+    re_method = 're_disk_rad_kpc' # which Re to scale with; choose from re_columns, i.e. 're_disk_rad_kpc' (stellar disk radius from snapshot, or else from table, / disk_rad_to_re; available for all runs), 're_hi_table_kpc' (HI gas half-mass radius from table; only for nref11c_nref9f runs), 're_2d_stars_kpc' (face-on projected stellar half-mass radius; very compact in FOGGIE), 're_3d_stars_kpc' or 're_2d_gas_map_kpc' (rough, depends on map extent)
     solar_oh = 8.69 # 12 + log(O/H) for Z = Zsun, from Asplund et al. 2009, to convert log(Z/Zsun) to 12 + log(O/H)
     vertical_angle = 45 # total opening angle; same as get_foggie_vertical_metallicity_profile.py
     horizontal_angle = 20 # total opening angle; same as get_foggie_vertical_metallicity_profile.py
