@@ -281,7 +281,7 @@ def plot_galaxy_in_re(data, minor_binned_map, major_binned_map, df_profile, re_k
     Returns figure handle
     '''
     fig, axes = plt.subplots(1, 3, figsize=(13, 4))
-    fig.subplots_adjust(left=0.07, bottom=0.12, right=0.98, top=0.9, wspace=0.65)
+    fig.subplots_adjust(left=0.07, bottom=0.12, right=0.98, top=0.85, wspace=0.65) # top margin leaves room for the kpc axis label of the profile panel
     args.extent = np.array([-1, 1, -1, 1]) * half_width_kpc / re_kpc
     clabel = r'12 + log(O/H)'
 
@@ -306,10 +306,10 @@ def plot_galaxy_in_re(data, minor_binned_map, major_binned_map, df_profile, re_k
     minor_color, major_color = 'cornflowerblue', 'salmon'
     axes[2] = plot_profile_in_re(df_profile, axes[2], args, which='minor', color=minor_color, label='Minor axis')
     axes[2] = plot_profile_in_re(df_profile, axes[2], args, which='major', color=major_color, label='Major axis')
-    axes[2] = overplot_obs_profile(df_obs, axes[2], args)
+    axes[2] = overplot_obs_profile(df_obs, axes[2], args, label='Observed (outflow)')
     axes[2] = annotate_axes(axes[2], r'R / R$_e$', clabel, args=args)
     axes[2].set_xlim(0, re_bin_edges[-1])
-    axes[2].legend(fontsize=args.fontsize / args.fontfactor, loc='best', frameon=False)
+    axes[2].legend(fontsize=args.fontsize / args.fontfactor / 1.5, loc='best', frameon=False)
 
     ax_top = axes[2].secondary_xaxis('top', functions=(lambda x: x * re_kpc, lambda x: x / re_kpc))
     ax_top.set_xlabel('R (kpc)', fontsize=args.fontsize)
@@ -326,8 +326,8 @@ def plot_all_galaxies_in_re(df_all, re_bin_edges, args, df_obs=None, which='mino
     Plots binned profiles of all galaxies along a given axis (minor or major), with their median, and the observed stack overplotted
     Returns figure handle
     '''
-    fig, ax = plt.subplots(figsize=(6, 4.5))
-    fig.subplots_adjust(left=0.15, bottom=0.13, right=0.97, top=0.95)
+    fig, ax = plt.subplots(figsize=(9, 4.5))
+    fig.subplots_adjust(left=0.1, bottom=0.13, right=0.62, top=0.95) # leaving space on the right for the legend
     cmap = plt.get_cmap('tab10')
 
     for index, (gal, df_gal) in enumerate(df_all.groupby(['halo', 'run', 'output'], sort=False)):
@@ -343,7 +343,7 @@ def plot_all_galaxies_in_re(df_all, re_bin_edges, args, df_obs=None, which='mino
     ax = annotate_axes(ax, r'R / R$_e$', r'12 + log(O/H)', args=args)
     ax.set_xlim(0, re_bin_edges[-1])
     ax.text(0.03, 0.97, f'{which.capitalize()} axis', ha='left', va='top', transform=ax.transAxes, fontsize=args.fontsize)
-    ax.legend(fontsize=args.fontsize / args.fontfactor / 1.5, loc='best', frameon=False)
+    ax.legend(fontsize=args.fontsize / args.fontfactor / 1.5, loc='center left', bbox_to_anchor=(1.02, 0.5), frameon=False) # outside the axes, so that it does not hide the profiles
 
     return fig
 

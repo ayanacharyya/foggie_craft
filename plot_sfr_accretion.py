@@ -27,9 +27,14 @@ def read_snap_list(args, filename='sfr_accretion_upto_disk.csv', filepath=None):
     #radius = df['diskrad'] # in kpc
     radius = df['half_mass_rad'] # in kpc
     
-    df['sigma_sfr'] = df['sfr'] / (4 * np.pi * (radius)**2) # now in msun/yr/kpc^2
-    df['sigma_accr_rate_shell'] = df['accr_rate_shell'] / (4 * np.pi * (radius)**2)
-    df['sigma_accr_rate_ballistic'] = df['accr_rate_ballistic'] / (4 * np.pi * (radius)**2)
+    # ------projected disc area: assuming half the SFR lies within the stellar half-mass radius (as half the light lies within R_e),------
+    # ------Sigma_SFR = (SFR / 2) / (pi * r_half^2) = SFR / (2 * pi * r_half^2), the usual observational definition of a galaxy-averaged Sigma_SFR------
+    area = 2 * np.pi * (radius)**2 # in kpc^2
+
+    # ------the same area for SFR and accretion, so that the accretion fraction a = Sigma_acc / Sigma_SFR = Mdot_acc / SFR does not depend on it------
+    df['sigma_sfr'] = df['sfr'] / area # now in msun/yr/kpc^2
+    df['sigma_accr_rate_shell'] = df['accr_rate_shell'] / area
+    df['sigma_accr_rate_ballistic'] = df['accr_rate_ballistic'] / area
 
     df['log_sfr'] = np.log10(df['sfr'])
     df = df.rename(columns={'log_star_mass_from_snap': 'log_star_mass', 'log_gas_mass_from_profile': 'log_gas_mass'})
@@ -178,8 +183,8 @@ def plot_sfra(df_master, args, xcol='sigma_sfr', ycol='sigma_accr_rate_shell', c
                                hide_xaxis=hide_xaxis, hide_yaxis=hide_yaxis,
                                )
 
-            ax.set_xlim(1e-3, 11)
-            ax.set_ylim(7e-3, 11)
+            ax.set_xlim(1e-3, 31)
+            ax.set_ylim(7e-3, 31)
             ax.set_yscale('log')
             ax.set_xscale('log')
 
